@@ -1,0 +1,240 @@
+[
+  {
+    "id": "lru_cache",
+    "title": "LRU Cache Operations",
+    "difficulty": "hard",
+    "is_preset": false,
+    "raw_request": "Write Python class LRUCache(capacity: int) with get(key: int) -> int and put(key: int, value: int) -> None, and wrapper function def lru_cache_ops(capacity: int, operations: list[list]) -> list[int]: that executes each operation (['put', key, value] inserts or updates key/value and marks key most recently used; ['get', key] returns key's value or -1 if absent and marks key most recently used), evicting the least recently used key when size exceeds capacity (capacity <= 0 stores nothing, so all gets return -1), and returns a list of integer outputs from all 'get' operations in order.",
+    "spec": {
+      "function_name": "lru_cache_ops",
+      "signature": "def lru_cache_ops(capacity: int, operations: list[list]) -> list[int]:",
+      "behavior_summary": "Implement class LRUCache(capacity) and driver lru_cache_ops(capacity, operations) processing ['put', k, v] and ['get', k] operations with LRU eviction, returning get results in order.",
+      "constraints": [
+        "Updating an existing key via put() must refresh its recency as well as its value",
+        "Reading an existing key via get() refreshes its recency",
+        "capacity <= 0 never stores keys and every get returns -1"
+      ]
+    },
+    "reference_solution": "from collections import OrderedDict\n\nclass LRUCache:\n    def __init__(self, capacity: int) -> None:\n        self.capacity = max(0, capacity)\n        self.cache: OrderedDict[int, int] = OrderedDict()\n\n    def get(self, key: int) -> int:\n        if key not in self.cache:\n            return -1\n        self.cache.move_to_end(key)\n        return self.cache[key]\n\n    def put(self, key: int, value: int) -> None:\n        if self.capacity <= 0:\n            return\n        if key in self.cache:\n            self.cache.move_to_end(key)\n            self.cache[key] = value\n            return\n        if len(self.cache) >= self.capacity:\n            self.cache.popitem(last=False)\n        self.cache[key] = value\n\ndef lru_cache_ops(capacity: int, operations: list[list]) -> list[int]:\n    obj = LRUCache(capacity)\n    out: list[int] = []\n    for op in operations:\n        if op[0] == 'put':\n            obj.put(int(op[1]), int(op[2]))\n        elif op[0] == 'get':\n            out.append(obj.get(int(op[1])))\n    return out\n",
+    "cases": [
+      {"id": "lru_t1", "split": "train", "kind": "normal", "args": [2, [["put", 1, 1], ["put", 2, 2], ["get", 1], ["put", 3, 3], ["get", 2], ["put", 4, 4], ["get", 1], ["get", 3], ["get", 4]]], "expected": [1, -1, -1, 3, 4]},
+      {"id": "lru_t2", "split": "train", "kind": "edge", "args": [0, [["put", 1, 10], ["get", 1]]], "expected": [-1]},
+      {"id": "lru_t3", "split": "train", "kind": "edge", "args": [2, []], "expected": []},
+      {"id": "lru_t4", "split": "train", "kind": "adversarial", "args": [2, [["put", 2, 1], ["put", 1, 1], ["put", 2, 3], ["put", 4, 1], ["get", 1], ["get", 2]]], "expected": [-1, 3]},
+      {"id": "lru_t5", "split": "train", "kind": "adversarial", "args": [1, [["put", 1, 5], ["get", 1], ["put", 1, 9], ["get", 1], ["put", 2, 8], ["get", 1], ["get", 2]]], "expected": [5, 9, -1, 8]},
+      {"id": "lru_h1", "split": "holdout", "kind": "normal", "args": [3, [["put", 1, 10], ["put", 2, 20], ["put", 3, 30], ["get", 2], ["put", 4, 40], ["get", 1], ["get", 2], ["get", 3], ["get", 4]]], "expected": [20, -1, 20, 30, 40]},
+      {"id": "lru_h2", "split": "holdout", "kind": "edge", "args": [-1, [["put", 5, 50], ["get", 5], ["get", 9]]], "expected": [-1, -1]},
+      {"id": "lru_h3", "split": "holdout", "kind": "edge", "args": [2, [["get", 10], ["put", 10, 1], ["get", 10]]], "expected": [-1, 1]},
+      {"id": "lru_h4", "split": "holdout", "kind": "adversarial", "args": [2, [["put", 1, 1], ["put", 2, 2], ["get", 1], ["get", 1], ["put", 3, 3], ["get", 2], ["get", 1]]], "expected": [1, 1, -1, 1]},
+      {"id": "lru_h5", "split": "holdout", "kind": "adversarial", "args": [2, [["put", 1, 1], ["put", 2, 2], ["put", 3, 3], ["put", 1, 10], ["get", 2], ["get", 3], ["get", 1]]], "expected": [-1, 3, 10]}
+    ]
+  },
+  {
+    "id": "expr_evaluator",
+    "title": "Arithmetic Expression Evaluator",
+    "difficulty": "hard",
+    "is_preset": false,
+    "raw_request": "Write Python function def eval_expr(expr: str) -> int: to evaluate a mathematical expression string containing integers, spaces, binary +, -, *, / (integer division truncating toward zero, so -7 / 2 == -3 and 7 / -2 == -3), unary + and - (including before parentheses like -(1 + 2) and after operators like 2 * -3), and nested parentheses (...) with standard operator precedence (*, / before +, -, left-to-right), without using eval() or exec().",
+    "spec": {
+      "function_name": "eval_expr",
+      "signature": "def eval_expr(expr: str) -> int:",
+      "behavior_summary": "Evaluate arithmetic expression with parentheses, unary +/-, binary +-*/, operator precedence, left-to-right associativity, and truncation-toward-zero integer division without eval/exec.",
+      "constraints": [
+        "Division must truncate toward zero (e.g. -7 / 2 == -3)",
+        "Support unary minus/plus before parentheses and after operators",
+        "Must not use eval(), exec(), or __import__()"
+      ]
+    },
+    "reference_solution": "def eval_expr(expr: str) -> int:\n    s = expr.replace(' ', '')\n    n = len(s)\n    idx = [0]\n\n    def parse_expr() -> int:\n        val = parse_term()\n        while idx[0] < n and s[idx[0]] in '+-':\n            op = s[idx[0]]\n            idx[0] += 1\n            rhs = parse_term()\n            val = val + rhs if op == '+' else val - rhs\n        return val\n\n    def parse_term() -> int:\n        val = parse_factor()\n        while idx[0] < n and s[idx[0]] in '*/':\n            op = s[idx[0]]\n            idx[0] += 1\n            rhs = parse_factor()\n            if op == '*':\n                val *= rhs\n            else:\n                q = abs(val) // abs(rhs)\n                val = -q if (val < 0) ^ (rhs < 0) else q\n        return val\n\n    def parse_factor() -> int:\n        if s[idx[0]] == '+':\n            idx[0] += 1\n            return parse_factor()\n        if s[idx[0]] == '-':\n            idx[0] += 1\n            return -parse_factor()\n        if s[idx[0]] == '(':\n            idx[0] += 1\n            val = parse_expr()\n            idx[0] += 1\n            return val\n        start = idx[0]\n        while idx[0] < n and s[idx[0]].isdigit():\n            idx[0] += 1\n        return int(s[start:idx[0]])\n\n    return parse_expr()\n",
+    "cases": [
+      {"id": "ex_t1", "split": "train", "kind": "normal", "args": ["3 + 2 * 2"], "expected": 7},
+      {"id": "ex_t2", "split": "train", "kind": "edge", "args": [" 3+5 / 2 "], "expected": 5},
+      {"id": "ex_t3", "split": "train", "kind": "edge", "args": ["-(1 + 2) * 3"], "expected": -9},
+      {"id": "ex_t4", "split": "train", "kind": "adversarial", "args": ["-7 / 2 + 1"], "expected": -2},
+      {"id": "ex_t5", "split": "train", "kind": "adversarial", "args": ["2 * (3 + -1) - (10 / -3)"], "expected": 7},
+      {"id": "ex_h1", "split": "holdout", "kind": "normal", "args": ["(1 + (4 + 5 + 2) - 3) + (6 + 8)"], "expected": 23},
+      {"id": "ex_h2", "split": "holdout", "kind": "edge", "args": ["   -42   "], "expected": -42},
+      {"id": "ex_h3", "split": "holdout", "kind": "edge", "args": ["--5 + +3"], "expected": 8},
+      {"id": "ex_h4", "split": "holdout", "kind": "adversarial", "args": ["18 / 3 * 2 - 10 - 3"], "expected": -1},
+      {"id": "ex_h5", "split": "holdout", "kind": "adversarial", "args": ["100 - 2 * (3 + 4 * (5 - 2)) + -7 / -2"], "expected": 73}
+    ]
+  },
+  {
+    "id": "longest_palindrome",
+    "title": "Longest Palindromic Substring",
+    "difficulty": "medium-hard",
+    "is_preset": false,
+    "raw_request": "Write Python function def longest_palindrome(s: str) -> str: returning the longest contiguous palindromic substring in s (case-sensitive; break equal-length ties by returning the leftmost/earliest substring; empty string '' returns '').",
+    "spec": {
+      "function_name": "longest_palindrome",
+      "signature": "def longest_palindrome(s: str) -> str:",
+      "behavior_summary": "Find the longest contiguous palindromic substring in s cleanly handling even/odd centers, empty strings, case sensitivity, and earliest-start tie-breaking.",
+      "constraints": [
+        "Comparison is case-sensitive ('Aa' is not a palindrome)",
+        "Break ties by returning the leftmost substring"
+      ]
+    },
+    "reference_solution": "def longest_palindrome(s: str) -> str:\n    n = len(s)\n    if n <= 1:\n        return s\n    best_start = 0\n    best_len = 1\n\n    def expand(left: int, right: int) -> None:\n        nonlocal best_start, best_len\n        while left >= 0 and right < n and s[left] == s[right]:\n            cur_len = right - left + 1\n            if cur_len > best_len:\n                best_len = cur_len\n                best_start = left\n            left -= 1\n            right += 1\n\n    for i in range(n):\n        expand(i, i)\n        expand(i, i + 1)\n    return s[best_start:best_start + best_len]\n",
+    "cases": [
+      {"id": "lp_t1", "split": "train", "kind": "normal", "args": ["babad"], "expected": "bab"},
+      {"id": "lp_t2", "split": "train", "kind": "edge", "args": [""], "expected": ""},
+      {"id": "lp_t3", "split": "train", "kind": "edge", "args": ["cbbd"], "expected": "bb"},
+      {"id": "lp_t4", "split": "train", "kind": "adversarial", "args": ["abcde"], "expected": "a"},
+      {"id": "lp_t5", "split": "train", "kind": "adversarial", "args": ["Aa"], "expected": "A"},
+      {"id": "lp_h1", "split": "holdout", "kind": "normal", "args": ["forgeeksskeegfor"], "expected": "geeksskeeg"},
+      {"id": "lp_h2", "split": "holdout", "kind": "edge", "args": ["z"], "expected": "z"},
+      {"id": "lp_h3", "split": "holdout", "kind": "edge", "args": ["aaaa"], "expected": "aaaa"},
+      {"id": "lp_h4", "split": "holdout", "kind": "adversarial", "args": ["abacdfgdcaba"], "expected": "aba"},
+      {"id": "lp_h5", "split": "holdout", "kind": "adversarial", "args": ["abbacddc"], "expected": "abba"}
+    ]
+  },
+  {
+    "id": "topo_sort_cycle",
+    "title": "Topological Sort with Cycle Detection",
+    "difficulty": "hard",
+    "is_preset": false,
+    "raw_request": "Write Python function def topo_sort(num_nodes: int, edges: list[list[int]]) -> list[int]: returning a valid topological ordering of nodes 0..num_nodes-1 for directed edges [u, v] (u must come before v): ignore duplicate edges, whenever multiple nodes have in-degree 0 choose the smallest node ID first (lexicographically smallest valid order), return [] if a cycle or self-loop exists, and return [] if num_nodes <= 0.",
+    "spec": {
+      "function_name": "topo_sort",
+      "signature": "def topo_sort(num_nodes: int, edges: list[list[int]]) -> list[int]:",
+      "behavior_summary": "Compute the lexicographically smallest topological ordering (min-heap Kahn's algorithm) after edge deduplication, returning [] on cycles, self-loops, or non-positive num_nodes.",
+      "constraints": [
+        "Always pop the smallest node ID among ready zero-in-degree nodes",
+        "Deduplicate identical [u, v] edges before computing in-degrees",
+        "Return [] if any cycle or self-loop is present, or num_nodes <= 0"
+      ]
+    },
+    "reference_solution": "import heapq\n\ndef topo_sort(num_nodes: int, edges: list[list[int]]) -> list[int]:\n    if num_nodes <= 0:\n        return []\n    adj: list[list[int]] = [[] for _ in range(num_nodes)]\n    indeg = [0] * num_nodes\n    seen: set[tuple[int, int]] = set()\n    for u, v in edges:\n        if u == v:\n            return []\n        if (u, v) not in seen:\n            seen.add((u, v))\n            adj[u].append(v)\n            indeg[v] += 1\n    heap = [i for i in range(num_nodes) if indeg[i] == 0]\n    heapq.heapify(heap)\n    order: list[int] = []\n    while heap:\n        u = heapq.heappop(heap)\n        order.append(u)\n        for v in adj[u]:\n            indeg[v] -= 1\n            if indeg[v] == 0:\n                heapq.heappush(heap, v)\n    return order if len(order) == num_nodes else []\n",
+    "cases": [
+      {"id": "ts_t1", "split": "train", "kind": "normal", "args": [4, [[1, 0], [2, 0], [3, 1], [3, 2]]], "expected": [3, 1, 2, 0]},
+      {"id": "ts_t2", "split": "train", "kind": "edge", "args": [0, []], "expected": []},
+      {"id": "ts_t3", "split": "train", "kind": "edge", "args": [3, [[0, 1], [0, 1], [1, 2]]], "expected": [0, 1, 2]},
+      {"id": "ts_t4", "split": "train", "kind": "adversarial", "args": [4, [[0, 1], [1, 2], [2, 0], [3, 0]]], "expected": []},
+      {"id": "ts_t5", "split": "train", "kind": "adversarial", "args": [3, [[0, 1], [2, 2]]], "expected": []},
+      {"id": "ts_h1", "split": "holdout", "kind": "normal", "args": [5, [[1, 0], [2, 4]]], "expected": [1, 0, 2, 3, 4]},
+      {"id": "ts_h2", "split": "holdout", "kind": "edge", "args": [3, []], "expected": [0, 1, 2]},
+      {"id": "ts_h3", "split": "holdout", "kind": "edge", "args": [2, [[0, 1], [1, 0]]], "expected": []},
+      {"id": "ts_h4", "split": "holdout", "kind": "adversarial", "args": [5, [[4, 0], [4, 2], [0, 1], [2, 1], [2, 3], [4, 2]]], "expected": [4, 0, 2, 1, 3]},
+      {"id": "ts_h5", "split": "holdout", "kind": "adversarial", "args": [3, [[0, 1], [1, 2], [2, 1]]], "expected": []}
+    ]
+  },
+  {
+    "id": "wrap_text_greedy",
+    "title": "Greedy Word-Boundary Text Wrapping",
+    "difficulty": "medium",
+    "is_preset": false,
+    "raw_request": "Write Python function def wrap_text(text: str, width: int) -> list[str]: that splits text on whitespace (collapsing repeated spaces, tabs, and newlines) and greedily packs words left-to-right into lines joined by single spaces with len(line) <= width; if a single word has len(word) > width, place that whole word alone on its own line without splitting or hyphenating; return [] if width <= 0 or text has no non-whitespace characters.",
+    "spec": {
+      "function_name": "wrap_text",
+      "signature": "def wrap_text(text: str, width: int) -> list[str]:",
+      "behavior_summary": "Collapse whitespace into words and greedily pack lines within width without splitting overlong single words.",
+      "constraints": [
+        "Collapse runs of spaces, tabs, and newlines when reading words",
+        "Overlong single words appear alone on one line without hyphenation",
+        "Return [] if width <= 0 or text is blank"
+      ]
+    },
+    "reference_solution": "def wrap_text(text: str, width: int) -> list[str]:\n    if width <= 0:\n        return []\n    words = text.split()\n    if not words:\n        return []\n    lines: list[str] = []\n    current = words[0]\n    for word in words[1:]:\n        if len(current) + 1 + len(word) <= width:\n            current = f\"{current} {word}\"\n        else:\n            lines.append(current)\n            current = word\n    lines.append(current)\n    return lines\n",
+    "cases": [
+      {"id": "wt_t1", "split": "train", "kind": "normal", "args": ["The quick brown fox jumps over the lazy dog", 10], "expected": ["The quick", "brown fox", "jumps over", "the lazy", "dog"]},
+      {"id": "wt_t2", "split": "train", "kind": "edge", "args": ["   \n\t  ", 10], "expected": []},
+      {"id": "wt_t3", "split": "train", "kind": "edge", "args": ["hello world", 0], "expected": []},
+      {"id": "wt_t4", "split": "train", "kind": "adversarial", "args": ["hi superlongword ok there", 5], "expected": ["hi", "superlongword", "ok", "there"]},
+      {"id": "wt_t5", "split": "train", "kind": "adversarial", "args": ["aa   bb\tcc\nddd", 5], "expected": ["aa bb", "cc", "ddd"]},
+      {"id": "wt_h1", "split": "holdout", "kind": "normal", "args": ["a b c d e f", 3], "expected": ["a b", "c d", "e f"]},
+      {"id": "wt_h2", "split": "holdout", "kind": "edge", "args": ["x", 1], "expected": ["x"]},
+      {"id": "wt_h3", "split": "holdout", "kind": "edge", "args": ["abcdefgh a b", 4], "expected": ["abcdefgh", "a b"]},
+      {"id": "wt_h4", "split": "holdout", "kind": "adversarial", "args": ["alpha beta gamma", 4], "expected": ["alpha", "beta", "gamma"]},
+      {"id": "wt_h5", "split": "holdout", "kind": "adversarial", "args": ["one  two   three    four", 8], "expected": ["one two", "three", "four"]}
+    ]
+  },
+  {
+    "id": "compare_versions",
+    "title": "Dotted Version String Comparison",
+    "difficulty": "medium",
+    "is_preset": false,
+    "raw_request": "Write Python function def compare_versions(v1: str, v2: str) -> int: comparing two dotted numeric version strings (trim surrounding whitespace and optional leading 'v' or 'V', compare integer revisions ignoring leading zeros like '01' == 1, and treat missing trailing revisions as 0 so '1.0' == '1.0.0'); return -1 if v1 < v2, 0 if v1 == v2, or 1 if v1 > v2.",
+    "spec": {
+      "function_name": "compare_versions",
+      "signature": "def compare_versions(v1: str, v2: str) -> int:",
+      "behavior_summary": "Compare dotted integer version strings after trimming whitespace/optional v-prefix and zero-padding missing trailing segments.",
+      "constraints": [
+        "Strip surrounding whitespace and optional leading 'v'/'V'",
+        "Parse each dot-separated segment as an integer (handling leading zeros)",
+        "Pad shorter version with trailing zeros; return -1, 0, or 1"
+      ]
+    },
+    "reference_solution": "def compare_versions(v1: str, v2: str) -> int:\n    def parse(v: str) -> list[int]:\n        s = v.strip()\n        if s[:1] in ('v', 'V'):\n            s = s[1:].strip()\n        if not s:\n            return [0]\n        return [int(part) for part in s.split('.')]\n\n    p1, p2 = parse(v1), parse(v2)\n    n = max(len(p1), len(p2))\n    p1.extend([0] * (n - len(p1)))\n    p2.extend([0] * (n - len(p2)))\n    for a, b in zip(p1, p2):\n        if a < b:\n            return -1\n        if a > b:\n            return 1\n    return 0\n",
+    "cases": [
+      {"id": "cv_t1", "split": "train", "kind": "normal", "args": ["1.10", "1.2"], "expected": 1},
+      {"id": "cv_t2", "split": "train", "kind": "edge", "args": ["1.0.0", "1"], "expected": 0},
+      {"id": "cv_t3", "split": "train", "kind": "edge", "args": ["0.1", "1.1"], "expected": -1},
+      {"id": "cv_t4", "split": "train", "kind": "adversarial", "args": [" v2.01.0 ", "2.1"], "expected": 0},
+      {"id": "cv_t5", "split": "train", "kind": "adversarial", "args": ["1.0.0.1", "1.0"], "expected": 1},
+      {"id": "cv_h1", "split": "holdout", "kind": "normal", "args": ["7.5.2.4", "7.5.3"], "expected": -1},
+      {"id": "cv_h2", "split": "holdout", "kind": "edge", "args": ["0.0.0", "0"], "expected": 0},
+      {"id": "cv_h3", "split": "holdout", "kind": "edge", "args": ["V1.02", "1.10"], "expected": -1},
+      {"id": "cv_h4", "split": "holdout", "kind": "adversarial", "args": ["001.002.003", "1.2.2"], "expected": 1},
+      {"id": "cv_h5", "split": "holdout", "kind": "adversarial", "args": ["010.020", "10.20.0.0"], "expected": 0}
+    ]
+  },
+  {
+    "id": "rle_decode",
+    "title": "Escaped Run-Length Decoding",
+    "difficulty": "hard",
+    "is_preset": false,
+    "raw_request": "Write Python function def decode_rle(encoded: str) -> str: decoding run-length encoded tokens of the form <count><char> where <count> is one or more ASCII digits (non-negative integer, e.g. '0a' emits '') followed by one literal character; if backslash '\\\\' immediately precedes a character (such as '2\\\\3' or '3\\\\\\\\'), treat that escaped character as literal data rather than a digit/escape; empty input '' returns ''.",
+    "spec": {
+      "function_name": "decode_rle",
+      "signature": "def decode_rle(encoded: str) -> str:",
+      "behavior_summary": "Decode multi-digit run-length encoded tokens with zero counts and backslash character escaping.",
+      "constraints": [
+        "Support multi-digit counts (e.g. '12x') and zero counts ('0y' emits '')",
+        "Backslash escapes the next character so escaped digits or backslashes act as data",
+        "Empty string '' returns ''"
+      ]
+    },
+    "reference_solution": "def decode_rle(encoded: str) -> str:\n    out: list[str] = []\n    i = 0\n    n = len(encoded)\n    while i < n:\n        start = i\n        while i < n and encoded[i].isdigit():\n            i += 1\n        if i == start:\n            return ''\n        count = int(encoded[start:i])\n        if i >= n:\n            break\n        if encoded[i] == '\\\\':\n            i += 1\n            if i >= n:\n                break\n        ch = encoded[i]\n        i += 1\n        if count > 0:\n            out.append(ch * count)\n    return ''.join(out)\n",
+    "cases": [
+      {"id": "rl_t1", "split": "train", "kind": "normal", "args": ["3a2b1c"], "expected": "aaabbc"},
+      {"id": "rl_t2", "split": "train", "kind": "edge", "args": [""], "expected": ""},
+      {"id": "rl_t3", "split": "train", "kind": "edge", "args": ["12x0y1z"], "expected": "xxxxxxxxxxxxz"},
+      {"id": "rl_t4", "split": "train", "kind": "adversarial", "args": ["2\\32a"], "expected": "33aa"},
+      {"id": "rl_t5", "split": "train", "kind": "adversarial", "args": ["3\\\\1\\0"], "expected": "\\\\\\0"},
+      {"id": "rl_h1", "split": "holdout", "kind": "normal", "args": ["4A3B2C1D"], "expected": "AAAABBBCCD"},
+      {"id": "rl_h2", "split": "holdout", "kind": "edge", "args": ["0z0a"], "expected": ""},
+      {"id": "rl_h3", "split": "holdout", "kind": "edge", "args": ["10 "], "expected": "          "},
+      {"id": "rl_h4", "split": "holdout", "kind": "adversarial", "args": ["1\\12\\23x"], "expected": "122xxx"},
+      {"id": "rl_h5", "split": "holdout", "kind": "adversarial", "args": ["2\\n1\\\\2*"], "expected": "nn\\**"}
+    ]
+  },
+  {
+    "id": "matrix_spiral",
+    "title": "Matrix Clockwise Spiral Traversal",
+    "difficulty": "medium-hard",
+    "is_preset": false,
+    "raw_request": "Write Python function def spiral_order(matrix: list[list[int]]) -> list[int]: returning all elements of a rectangular 2D integer matrix in clockwise spiral order starting at top-left, without mutating matrix ([] or [[]] returns []).",
+    "spec": {
+      "function_name": "spiral_order",
+      "signature": "def spiral_order(matrix: list[list[int]]) -> list[int]:",
+      "behavior_summary": "Traverse an arbitrary rectangular 2D matrix in clockwise spiral order without mutating the input.",
+      "constraints": [
+        "Handle empty matrices ([] or [[]]), 1-row, 1-column, and non-square rectangular matrices",
+        "Do not mutate the input matrix"
+      ]
+    },
+    "reference_solution": "def spiral_order(matrix: list[list[int]]) -> list[int]:\n    if not matrix or not matrix[0]:\n        return []\n    top, bottom = 0, len(matrix) - 1\n    left, right = 0, len(matrix[0]) - 1\n    out: list[int] = []\n    while top <= bottom and left <= right:\n        for c in range(left, right + 1):\n            out.append(matrix[top][c])\n        top += 1\n        for r in range(top, bottom + 1):\n            out.append(matrix[r][right])\n        right -= 1\n        if top <= bottom:\n            for c in range(right, left - 1, -1):\n                out.append(matrix[bottom][c])\n            bottom -= 1\n        if left <= right:\n            for r in range(bottom, top - 1, -1):\n                out.append(matrix[r][left])\n            left += 1\n    return out\n",
+    "cases": [
+      {"id": "ms_t1", "split": "train", "kind": "normal", "args": [[[1, 2, 3], [4, 5, 6], [7, 8, 9]]], "expected": [1, 2, 3, 6, 9, 8, 7, 4, 5]},
+      {"id": "ms_t2", "split": "train", "kind": "edge", "args": [[]], "expected": []},
+      {"id": "ms_t3", "split": "train", "kind": "edge", "args": [[[]]], "expected": []},
+      {"id": "ms_t4", "split": "train", "kind": "adversarial", "args": [[[1, 2, 3, 4], [5, 6, 7, 8]]], "expected": [1, 2, 3, 4, 8, 7, 6, 5]},
+      {"id": "ms_t5", "split": "train", "kind": "adversarial", "args": [[[1], [2], [3], [4]]], "expected": [1, 2, 3, 4]},
+      {"id": "ms_h1", "split": "holdout", "kind": "normal", "args": [[[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]]], "expected": [1, 2, 3, 4, 8, 12, 11, 10, 9, 5, 6, 7]},
+      {"id": "ms_h2", "split": "holdout", "kind": "edge", "args": [[[42]]], "expected": [42]},
+      {"id": "ms_h3", "split": "holdout", "kind": "edge", "args": [[[-1, -2, -3]]], "expected": [-1, -2, -3]},
+      {"id": "ms_h4", "split": "holdout", "kind": "adversarial", "args": [[[1, 2], [3, 4], [5, 6], [7, 8]]], "expected": [1, 2, 4, 6, 8, 7, 5, 3]},
+      {"id": "ms_h5", "split": "holdout", "kind": "adversarial", "args": [[[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]]], "expected": [1, 2, 3, 6, 9, 12, 11, 10, 7, 4, 5, 8]}
+    ]
+  }
+]

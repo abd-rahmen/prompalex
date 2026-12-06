@@ -1,0 +1,254 @@
+[
+  {
+    "id": "support_json_extract",
+    "mode": "text",
+    "title": "Support Ticket JSON Extraction",
+    "category": "extraction",
+    "language": "en",
+    "is_preset": true,
+    "raw_prompt": "Read this support email and give me the customer name, order id, urgency, and issue as json."
+  },
+  {
+    "id": "ticket_triage_classify",
+    "mode": "text",
+    "title": "Fast Ticket Triage Classification",
+    "category": "classification",
+    "language": "en",
+    "is_preset": true,
+    "raw_prompt": "Classify this customer message into billing, bug, or feature request and reply fast in under 20 words."
+  },
+  {
+    "id": "ar_support_reply",
+    "mode": "text",
+    "title": "Arabic Customer Support Reply",
+    "category": "writing",
+    "language": "ar",
+    "is_preset": true,
+    "raw_prompt": "اكتب رد خدمة عملاء مهذب ومختصر لعميل يشتكي من تأخر الطلب، بدون وعود غير مؤكدة وبحد أقصى 50 كلمة."
+  },
+  {
+    "id": "py_email_validator",
+    "mode": "text",
+    "title": "Python Email Validator Function",
+    "category": "coding",
+    "language": "en",
+    "is_preset": false,
+    "raw_prompt": "Write a python function to validate an email and return true or false, no explanation."
+  },
+  {
+    "id": "invoice_entities_json",
+    "mode": "text",
+    "title": "Invoice Entities to JSON",
+    "category": "extraction",
+    "language": "en",
+    "is_preset": false,
+    "raw_prompt": "Pull all dates, dollar amounts, and company names from this invoice text into json."
+  },
+  {
+    "id": "moderation_json_judge",
+    "mode": "text",
+    "title": "Comment Moderation Classifier",
+    "category": "classification",
+    "language": "en",
+    "is_preset": false,
+    "raw_prompt": "Decide if this user comment violates community guidelines (safe or unsafe) and explain briefly why in JSON."
+  },
+  {
+    "id": "postgres_sql_gen",
+    "mode": "text",
+    "title": "Parameterized PostgreSQL Query",
+    "category": "coding",
+    "language": "en",
+    "is_preset": false,
+    "raw_prompt": "Convert this SQL query description into safe parameterized PostgreSQL SQL only, no markdown."
+  },
+  {
+    "id": "release_notes_concise",
+    "mode": "text",
+    "title": "Concise Release Notes",
+    "category": "writing",
+    "language": "en",
+    "is_preset": false,
+    "raw_prompt": "Write a concise release note bullet list from these engineering commits, max 60 words, no buzzwords like revolutionary."
+  },
+  {
+    "id": "ar_invoice_json",
+    "mode": "text",
+    "title": "Arabic Invoice JSON Extraction",
+    "category": "extraction",
+    "language": "ar",
+    "is_preset": false,
+    "raw_prompt": "استخرج اسم العميل ورقم الفاتورة والمبلغ الإجمالي من النص التالي بصيغة JSON فقط بدون أي كلام إضافي."
+  },
+  {
+    "id": "ar_review_sentiment",
+    "mode": "text",
+    "title": "Arabic Review Classification",
+    "category": "classification",
+    "language": "ar",
+    "is_preset": false,
+    "raw_prompt": "صنف هذه المراجعة إلى إيجابية أو سلبية أو محايدة واذكر السبب في جملة واحدة فقط."
+  },
+  {
+    "id": "meeting_notes_json",
+    "mode": "text",
+    "title": "Meeting Notes Action JSON",
+    "category": "extraction",
+    "language": "en",
+    "is_preset": false,
+    "raw_prompt": "Extract action_items (list of strings), owner, and deadline from these notes as strict JSON with keys action_items, owner, deadline and no extra text."
+  },
+  {
+    "id": "job_posting_json",
+    "mode": "text",
+    "title": "Job Listing Schema Extraction",
+    "category": "extraction",
+    "language": "en",
+    "is_preset": false,
+    "raw_prompt": "Parse this job description into JSON with exact keys role, location, salary_range, and remote (boolean only)."
+  },
+  {
+    "id": "bug_severity_classify",
+    "mode": "text",
+    "title": "Bug Severity Fixed Label",
+    "category": "classification",
+    "language": "en",
+    "is_preset": false,
+    "raw_prompt": "Classify this bug report into strictly one label from {critical, high, medium, low} and return only that label."
+  },
+  {
+    "id": "intent_route_classify",
+    "mode": "text",
+    "title": "Support Intent Router JSON",
+    "category": "classification",
+    "language": "en",
+    "is_preset": false,
+    "raw_prompt": "Route this customer message to one label from {refund, shipping, account, technical} and output JSON with keys label and confidence."
+  },
+  {
+    "id": "rewrite_formal_email",
+    "mode": "text",
+    "title": "Constrained Client Email Rewrite",
+    "category": "writing",
+    "language": "en",
+    "is_preset": false,
+    "raw_prompt": "Rewrite this casual note into a formal client email under 55 words with no exclamation marks and without using sorry or ASAP."
+  },
+  {
+    "id": "summary_incident_35w",
+    "mode": "text",
+    "title": "Outage Postmortem JSON Summary",
+    "category": "summarization",
+    "language": "en",
+    "is_preset": false,
+    "raw_prompt": "Summarize this incident report into JSON with keys root_cause, impact, and next_step using at most 35 words total."
+  },
+  {
+    "id": "summary_paper_40w",
+    "mode": "text",
+    "title": "Plain Technical Summary (40w)",
+    "category": "summarization",
+    "language": "en",
+    "is_preset": false,
+    "raw_prompt": "Summarize this engineering note in plain English in 40 words or fewer, single paragraph, no bullet points."
+  },
+  {
+    "id": "tn_order_json",
+    "mode": "text",
+    "title": "Tunisian Order JSON Extraction",
+    "category": "extraction",
+    "language": "ar",
+    "is_preset": false,
+    "raw_prompt": "خرجلي من ميساج الحريف التونسي هذا الاسم ورقم الهاتف والولاية في JSON فقط بالمفاتيح name و phone و city بدون أي نص إضافي."
+  },
+  {
+    "id": "tn_complaint_classify",
+    "mode": "text",
+    "title": "Tunisian Complaint Classification",
+    "category": "classification",
+    "language": "ar",
+    "is_preset": false,
+    "raw_prompt": "صنف ميساج الحريف التونسي هذا لواحد من التصنيفات الثابتة: livraison أو paiement أو produit أو autre ورجع JSON فيه label و reason."
+  },
+  {
+    "id": "ar_summary_35w",
+    "mode": "text",
+    "title": "Arabic Technical Summary (35w)",
+    "category": "summarization",
+    "language": "ar",
+    "is_preset": false,
+    "raw_prompt": "لخص النص التقني التالي في فقرة عربية واحدة بحد أقصى 35 كلمة بدون نقاط أو عبارات ترحيبية."
+  },
+  {
+    "id": "img_cat_space",
+    "mode": "image",
+    "title": "Cat in Space",
+    "category": "illustration",
+    "language": "en",
+    "is_preset": true,
+    "raw_prompt": "a cat in space"
+  },
+  {
+    "id": "img_cyberpunk_ramen",
+    "mode": "image",
+    "title": "Cyberpunk Ramen Stall",
+    "category": "cinematic",
+    "language": "en",
+    "is_preset": true,
+    "raw_prompt": "a rainy cyberpunk street ramen stall at night with neon reflections"
+  },
+  {
+    "id": "img_product_watch",
+    "mode": "image",
+    "title": "Luxury Watch Studio Shot",
+    "category": "product",
+    "language": "en",
+    "is_preset": true,
+    "raw_prompt": "minimalist luxury wristwatch on dark slate stone studio shot"
+  },
+  {
+    "id": "img_botanical_watercolor",
+    "mode": "image",
+    "title": "Botanical Lavender Watercolor",
+    "category": "illustration",
+    "language": "en",
+    "is_preset": false,
+    "raw_prompt": "vintage botanical watercolor illustration of wild lavender and honeybees"
+  },
+  {
+    "id": "img_arch_pavilion",
+    "mode": "image",
+    "title": "Nordic Fjord Pavilion",
+    "category": "architecture",
+    "language": "en",
+    "is_preset": false,
+    "raw_prompt": "modern Scandinavian timber library pavilion overlooking a misty fjord"
+  },
+  {
+    "id": "vid_astronaut_garden",
+    "mode": "video",
+    "title": "Astronaut Crystal Cave",
+    "category": "scifi",
+    "language": "en",
+    "is_preset": true,
+    "raw_prompt": "an astronaut discovering a glowing bioluminescent flower inside a crystal cave"
+  },
+  {
+    "id": "vid_espresso_pour",
+    "mode": "video",
+    "title": "Slow-Motion Latte Pour",
+    "category": "commercial",
+    "language": "en",
+    "is_preset": true,
+    "raw_prompt": "barista pouring latte art in a sunlit artisan cafe slow motion"
+  },
+  {
+    "id": "vid_drone_coast",
+    "mode": "video",
+    "title": "Golden Hour Cliff Drone",
+    "category": "aerial",
+    "language": "en",
+    "is_preset": true,
+    "raw_prompt": "coastal cliff waves crashing at golden hour aerial drone shot"
+  }
+]

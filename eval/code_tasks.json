@@ -1,0 +1,237 @@
+[
+  {
+    "id": "interval_merge",
+    "title": "Merge Overlapping Intervals",
+    "difficulty": "easy-medium",
+    "is_preset": true,
+    "raw_request": "Write Python function merge_intervals(intervals: list[list[int]]) -> list[list[int]] that merges all overlapping or touching intervals (for example, [1, 4] and [4, 5] merge to [1, 5]) and returns a new list sorted ascending by start without mutating input (empty input returns []).",
+    "spec": {
+      "function_name": "merge_intervals",
+      "signature": "def merge_intervals(intervals: list[list[int]]) -> list[list[int]]:",
+      "behavior_summary": "Given a list of [start, end] integer intervals, merge all overlapping or touching intervals (where next_start <= current_end) and return a new sorted list ascending by start without mutating input.",
+      "constraints": [
+        "Do not mutate the input list or inner lists",
+        "Return intervals sorted by start ascending",
+        "Touching intervals like [1, 4] and [4, 5] must merge to [1, 5]"
+      ]
+    },
+    "reference_solution": "def merge_intervals(intervals: list[list[int]]) -> list[list[int]]:\n    if not intervals:\n        return []\n    sorted_iv = sorted([iv[0], iv[1]] for iv in intervals)\n    merged = [sorted_iv[0]]\n    for start, end in sorted_iv[1:]:\n        if start <= merged[-1][1]:\n            if end > merged[-1][1]:\n                merged[-1][1] = end\n        else:\n            merged.append([start, end])\n    return merged\n",
+    "cases": [
+      {"id": "im_t1", "split": "train", "kind": "normal", "args": [[[1, 3], [2, 6], [8, 10], [15, 18]]], "expected": [[1, 6], [8, 10], [15, 18]]},
+      {"id": "im_t2", "split": "train", "kind": "edge", "args": [[]], "expected": []},
+      {"id": "im_t3", "split": "train", "kind": "edge", "args": [[[1, 4], [4, 5]]], "expected": [[1, 5]]},
+      {"id": "im_t4", "split": "train", "kind": "adversarial", "args": [[[8, 10], [1, 3], [2, 9]]], "expected": [[1, 10]]},
+      {"id": "im_t5", "split": "train", "kind": "adversarial", "args": [[[-10, -1], [-5, 2], [3, 4]]], "expected": [[-10, 2], [3, 4]]},
+      {"id": "im_h1", "split": "holdout", "kind": "normal", "args": [[[5, 7], [1, 2], [2, 4]]], "expected": [[1, 4], [5, 7]]},
+      {"id": "im_h2", "split": "holdout", "kind": "edge", "args": [[[3, 3]]], "expected": [[3, 3]]},
+      {"id": "im_h3", "split": "holdout", "kind": "edge", "args": [[[2, 5], [2, 5], [2, 3]]], "expected": [[2, 5]]},
+      {"id": "im_h4", "split": "holdout", "kind": "adversarial", "args": [[[1, 10], [2, 3], [4, 8], [9, 12]]], "expected": [[1, 12]]},
+      {"id": "im_h5", "split": "holdout", "kind": "adversarial", "args": [[[10, 12], [6, 8], [1, 3], [0, 15]]], "expected": [[0, 15]]}
+    ]
+  },
+  {
+    "id": "balanced_brackets",
+    "title": "Balanced Brackets Validator",
+    "difficulty": "easy",
+    "is_preset": true,
+    "raw_request": "Write Python function is_balanced(s: str) -> bool returning True if (), [], and {} brackets in s are properly matched and nested (ignore all non-bracket characters; empty string returns True).",
+    "spec": {
+      "function_name": "is_balanced",
+      "signature": "def is_balanced(s: str) -> bool:",
+      "behavior_summary": "Return True if (), [], and {} brackets in s are properly matched and nested; ignore all non-bracket characters. Empty string returns True.",
+      "constraints": [
+        "Ignore letters, digits, whitespace, and math operators",
+        "Must return a bool (True or False)"
+      ]
+    },
+    "reference_solution": "def is_balanced(s: str) -> bool:\n    pairs = {')': '(', ']': '[', '}': '{'}\n    opens = set(pairs.values())\n    stack = []\n    for ch in s:\n        if ch in opens:\n            stack.append(ch)\n        elif ch in pairs:\n            if not stack or stack.pop() != pairs[ch]:\n                return False\n    return len(stack) == 0\n",
+    "cases": [
+      {"id": "bb_t1", "split": "train", "kind": "normal", "args": ["()[]{}"], "expected": true},
+      {"id": "bb_t2", "split": "train", "kind": "edge", "args": [""], "expected": true},
+      {"id": "bb_t3", "split": "train", "kind": "edge", "args": ["(("], "expected": false},
+      {"id": "bb_t4", "split": "train", "kind": "adversarial", "args": ["([)]"], "expected": false},
+      {"id": "bb_t5", "split": "train", "kind": "adversarial", "args": ["a+(b*[c-{d/e}])"], "expected": true},
+      {"id": "bb_h1", "split": "holdout", "kind": "normal", "args": ["([{}])"], "expected": true},
+      {"id": "bb_h2", "split": "holdout", "kind": "edge", "args": ["]"], "expected": false},
+      {"id": "bb_h3", "split": "holdout", "kind": "edge", "args": [")("], "expected": false},
+      {"id": "bb_h4", "split": "holdout", "kind": "adversarial", "args": ["fn(x[0], {'k': [1, 2]})"], "expected": true},
+      {"id": "bb_h5", "split": "holdout", "kind": "adversarial", "args": ["{[}"], "expected": false}
+    ]
+  },
+  {
+    "id": "parse_csv_line",
+    "title": "Parse CSV Line with Quotes",
+    "difficulty": "medium",
+    "is_preset": true,
+    "raw_request": "Write Python function parse_csv_line(line: str) -> list[str] that strips trailing \\r or \\n and parses one CSV line into string fields: commas inside double-quoted fields are kept literal, doubled quotes \"\" inside quoted fields unescape to \", empty string '' returns [], and trailing commas produce a trailing empty string field (e.g. ',' -> ['', '']).",
+    "spec": {
+      "function_name": "parse_csv_line",
+      "signature": "def parse_csv_line(line: str) -> list[str]:",
+      "behavior_summary": "Parse one CSV row (stripping a trailing \\r or \\n) into a list of string fields. Commas inside double-quoted fields are preserved, doubled quotes (\"\") inside quoted fields unescape to a single quote, empty input returns [], and trailing commas produce an empty string field.",
+      "constraints": [
+        "Support commas inside double quotes",
+        "Unescape doubled quotes ''\"\"'' inside quoted fields to a single '\"'",
+        "Empty string '' returns []; trailing comma 'a,' returns ['a', '']"
+      ]
+    },
+    "reference_solution": "def parse_csv_line(line: str) -> list[str]:\n    line = line.rstrip('\\r\\n')\n    if line == '':\n        return []\n    fields = []\n    cur = []\n    in_quotes = False\n    i = 0\n    n = len(line)\n    while i < n:\n        ch = line[i]\n        if in_quotes:\n            if ch == '\"':\n                if i + 1 < n and line[i + 1] == '\"':\n                    cur.append('\"')\n                    i += 1\n                else:\n                    in_quotes = False\n            else:\n                cur.append(ch)\n        else:\n            if ch == '\"' and not cur:\n                in_quotes = True\n            elif ch == ',':\n                fields.append(''.join(cur))\n                cur = []\n            else:\n                cur.append(ch)\n        i += 1\n    fields.append(''.join(cur))\n    return fields\n",
+    "cases": [
+      {"id": "csv_t1", "split": "train", "kind": "normal", "args": ["a,b,c"], "expected": ["a", "b", "c"]},
+      {"id": "csv_t2", "split": "train", "kind": "edge", "args": [""], "expected": []},
+      {"id": "csv_t3", "split": "train", "kind": "edge", "args": ["a,b,"], "expected": ["a", "b", ""]},
+      {"id": "csv_t4", "split": "train", "kind": "adversarial", "args": ["a,\"b,c\",d"], "expected": ["a", "b,c", "d"]},
+      {"id": "csv_t5", "split": "train", "kind": "adversarial", "args": ["\"say \"\"hi\"\"\",42"], "expected": ["say \"hi\"", "42"]},
+      {"id": "csv_h1", "split": "holdout", "kind": "normal", "args": ["alice,30,paris"], "expected": ["alice", "30", "paris"]},
+      {"id": "csv_h2", "split": "holdout", "kind": "edge", "args": [","], "expected": ["", ""]},
+      {"id": "csv_h3", "split": "holdout", "kind": "edge", "args": ["\"only one\""], "expected": ["only one"]},
+      {"id": "csv_h4", "split": "holdout", "kind": "adversarial", "args": ["\"x,y\",\"\",z\n"], "expected": ["x,y", "", "z"]},
+      {"id": "csv_h5", "split": "holdout", "kind": "adversarial", "args": ["\"a\"\"b,c\"\"d\",end"], "expected": ["a\"b,c\"d", "end"]}
+    ]
+  },
+  {
+    "id": "roman_numerals",
+    "title": "Roman Numeral Converter",
+    "difficulty": "easy",
+    "is_preset": false,
+    "raw_request": "Write Python function roman_to_int(s: str) -> int that strips surrounding whitespace, accepts uppercase or lowercase Roman numerals, and converts standard additive and subtractive pairs (IV, IX, XL, XC, CD, CM) to an integer.",
+    "spec": {
+      "function_name": "roman_to_int",
+      "signature": "def roman_to_int(s: str) -> int:",
+      "behavior_summary": "Convert a Roman numeral string (case-insensitive, surrounding whitespace stripped) using standard additive and subtractive pairs (IV, IX, XL, XC, CD, CM) into its integer value.",
+      "constraints": [
+        "Handle lowercase and surrounding whitespace",
+        "Handle all subtractive pairs accurately"
+      ]
+    },
+    "reference_solution": "def roman_to_int(s: str) -> int:\n    vals = {'I': 1, 'V': 5, 'X': 10, 'L': 50, 'C': 100, 'D': 500, 'M': 1000}\n    text = s.strip().upper()\n    total = 0\n    for i, ch in enumerate(text):\n        v = vals[ch]\n        if i + 1 < len(text) and v < vals[text[i + 1]]:\n            total -= v\n        else:\n            total += v\n    return total\n",
+    "cases": [
+      {"id": "rn_t1", "split": "train", "kind": "normal", "args": ["III"], "expected": 3},
+      {"id": "rn_t2", "split": "train", "kind": "edge", "args": ["IV"], "expected": 4},
+      {"id": "rn_t3", "split": "train", "kind": "edge", "args": ["LVIII"], "expected": 58},
+      {"id": "rn_t4", "split": "train", "kind": "adversarial", "args": ["MCMXCIV"], "expected": 1994},
+      {"id": "rn_t5", "split": "train", "kind": "adversarial", "args": ["  mcmxciv  "], "expected": 1994},
+      {"id": "rn_h1", "split": "holdout", "kind": "normal", "args": ["XXVII"], "expected": 27},
+      {"id": "rn_h2", "split": "holdout", "kind": "edge", "args": ["IX"], "expected": 9},
+      {"id": "rn_h3", "split": "holdout", "kind": "edge", "args": ["MMMCMXCIX"], "expected": 3999},
+      {"id": "rn_h4", "split": "holdout", "kind": "adversarial", "args": ["cdxliv"], "expected": 444},
+      {"id": "rn_h5", "split": "holdout", "kind": "adversarial", "args": ["XC"], "expected": 90}
+    ]
+  },
+  {
+    "id": "flatten_nested_list",
+    "title": "Flatten Nested List",
+    "difficulty": "easy",
+    "is_preset": false,
+    "raw_request": "Write Python function flatten_list(nested: list) -> list that recursively flattens arbitrarily nested Python lists in order while keeping strings and all other non-list values (bool, None, numbers) whole and intact without mutating nested.",
+    "spec": {
+      "function_name": "flatten_list",
+      "signature": "def flatten_list(nested: list) -> list:",
+      "behavior_summary": "Recursively flatten arbitrarily nested lists into a single flat list preserving element order, without unpacking strings/bytes or mutating the input list.",
+      "constraints": [
+        "Strings inside nested lists must stay whole strings, never split into characters",
+        "Support arbitrary nesting depth and empty sublists"
+      ]
+    },
+    "reference_solution": "def flatten_list(nested: list) -> list:\n    out = []\n    stack = list(reversed(nested))\n    while stack:\n        item = stack.pop()\n        if isinstance(item, list):\n            stack.extend(reversed(item))\n        else:\n            out.append(item)\n    return out\n",
+    "cases": [
+      {"id": "fl_t1", "split": "train", "kind": "normal", "args": [[1, [2, [3, 4]], 5]], "expected": [1, 2, 3, 4, 5]},
+      {"id": "fl_t2", "split": "train", "kind": "edge", "args": [[]], "expected": []},
+      {"id": "fl_t3", "split": "train", "kind": "edge", "args": [[[], [[]], [1]]], "expected": [1]},
+      {"id": "fl_t4", "split": "train", "kind": "adversarial", "args": [["ab", ["cd", ["ef"]]]], "expected": ["ab", "cd", "ef"]},
+      {"id": "fl_t5", "split": "train", "kind": "adversarial", "args": [[true, [null, [1.5]]]], "expected": [true, null, 1.5]},
+      {"id": "fl_h1", "split": "holdout", "kind": "normal", "args": [[[1, 2], [3, 4]]], "expected": [1, 2, 3, 4]},
+      {"id": "fl_h2", "split": "holdout", "kind": "edge", "args": [[[[[[42]]]]]], "expected": [42]},
+      {"id": "fl_h3", "split": "holdout", "kind": "edge", "args": [[0, [], "", [[]]]], "expected": [0, ""]},
+      {"id": "fl_h4", "split": "holdout", "kind": "adversarial", "args": [[["hello"], "world", [[["!"]]]]], "expected": ["hello", "world", "!"]},
+      {"id": "fl_h5", "split": "holdout", "kind": "adversarial", "args": [[1, [false, 0], [2]]], "expected": [1, false, 0, 2]}
+    ]
+  },
+  {
+    "id": "top_k_frequent",
+    "title": "Top-K Frequent Words",
+    "difficulty": "medium",
+    "is_preset": false,
+    "raw_request": "Write Python function top_k_frequent(words: list[str], k: int) -> list[str] returning up to k most frequent words ordered by descending frequency, breaking frequency ties alphabetically ascending (case-sensitive), and returning [] if k <= 0 or words is empty.",
+    "spec": {
+      "function_name": "top_k_frequent",
+      "signature": "def top_k_frequent(words: list[str], k: int) -> list[str]:",
+      "behavior_summary": "Given a list of words and integer k, return the k most frequent words ordered by descending frequency, breaking frequency ties alphabetically ascending. Return [] if k <= 0 or words is empty.",
+      "constraints": [
+        "Break ties alphabetically ascending (case-sensitive lexicographical order)",
+        "Return [] when k <= 0 or words is empty"
+      ]
+    },
+    "reference_solution": "def top_k_frequent(words: list[str], k: int) -> list[str]:\n    if k <= 0 or not words:\n        return []\n    counts = {}\n    for w in words:\n        counts[w] = counts.get(w, 0) + 1\n    ordered = sorted(counts.keys(), key=lambda w: (-counts[w], w))\n    return ordered[:k]\n",
+    "cases": [
+      {"id": "tk_t1", "split": "train", "kind": "normal", "args": [["i", "love", "code", "i", "love", "python"], 2], "expected": ["i", "love"]},
+      {"id": "tk_t2", "split": "train", "kind": "edge", "args": [[], 3], "expected": []},
+      {"id": "tk_t3", "split": "train", "kind": "edge", "args": [["a", "b"], 0], "expected": []},
+      {"id": "tk_t4", "split": "train", "kind": "adversarial", "args": [["zeta", "alpha", "beta", "zeta", "alpha"], 2], "expected": ["alpha", "zeta"]},
+      {"id": "tk_t5", "split": "train", "kind": "adversarial", "args": [["x", "y"], 5], "expected": ["x", "y"]},
+      {"id": "tk_h1", "split": "holdout", "kind": "normal", "args": [["the", "day", "is", "sunny", "the", "the", "the", "sunny", "is", "is"], 4], "expected": ["the", "is", "sunny", "day"]},
+      {"id": "tk_h2", "split": "holdout", "kind": "edge", "args": [["solo"], 1], "expected": ["solo"]},
+      {"id": "tk_h3", "split": "holdout", "kind": "edge", "args": [["a", "b"], -1], "expected": []},
+      {"id": "tk_h4", "split": "holdout", "kind": "adversarial", "args": [["dog", "cat", "bird", "ant"], 2], "expected": ["ant", "bird"]},
+      {"id": "tk_h5", "split": "holdout", "kind": "adversarial", "args": [["c", "b", "a", "c", "b", "a"], 2], "expected": ["a", "b"]}
+    ]
+  },
+  {
+    "id": "tunisian_phone",
+    "title": "Validate Tunisian Phone Numbers",
+    "difficulty": "medium",
+    "is_preset": false,
+    "raw_request": "Write Python function is_valid_tunisian_phone(phone: str) -> bool returning True only when phone (removing only spaces and hyphens) consists of an optional '+216' or '00216' country prefix followed by 8 ASCII digits starting with 2, 3, 4, 5, 7, or 9, and False otherwise.",
+    "spec": {
+      "function_name": "is_valid_tunisian_phone",
+      "signature": "def is_valid_tunisian_phone(phone: str) -> bool:",
+      "behavior_summary": "Return True if phone is a valid Tunisian phone number: after removing spaces and hyphens, it must have an optional '+216' or '00216' prefix followed by exactly 8 ASCII digits where the first local digit is in {2, 3, 4, 5, 7, 9}. Return False otherwise.",
+      "constraints": [
+        "Accept spaces and hyphens as separators",
+        "Accept optional '+216' or '00216' country prefix only",
+        "Local number must be 8 ASCII digits starting with 2, 3, 4, 5, 7, or 9"
+      ]
+    },
+    "reference_solution": "def is_valid_tunisian_phone(phone: str) -> bool:\n    if not isinstance(phone, str):\n        return False\n    cleaned = phone.replace(' ', '').replace('-', '')\n    if cleaned.startswith('+216'):\n        local = cleaned[4:]\n    elif cleaned.startswith('00216'):\n        local = cleaned[5:]\n    else:\n        local = cleaned\n    if len(local) != 8 or not (local.isascii() and local.isdigit()):\n        return False\n    return local[0] in {'2', '3', '4', '5', '7', '9'}\n",
+    "cases": [
+      {"id": "tn_t1", "split": "train", "kind": "normal", "args": ["22 345 678"], "expected": true},
+      {"id": "tn_t2", "split": "train", "kind": "edge", "args": ["+216 98-765-432"], "expected": true},
+      {"id": "tn_t3", "split": "train", "kind": "edge", "args": ["0021655123456"], "expected": true},
+      {"id": "tn_t4", "split": "train", "kind": "adversarial", "args": ["12345678"], "expected": false},
+      {"id": "tn_t5", "split": "train", "kind": "adversarial", "args": ["+33 22 345 678"], "expected": false},
+      {"id": "tn_h1", "split": "holdout", "kind": "normal", "args": ["71 123 456"], "expected": true},
+      {"id": "tn_h2", "split": "holdout", "kind": "edge", "args": [""], "expected": false},
+      {"id": "tn_h3", "split": "holdout", "kind": "edge", "args": ["+216 22 345 67"], "expected": false},
+      {"id": "tn_h4", "split": "holdout", "kind": "adversarial", "args": ["61234567"], "expected": false},
+      {"id": "tn_h5", "split": "holdout", "kind": "adversarial", "args": ["31-000-999"], "expected": true}
+    ]
+  },
+  {
+    "id": "date_difference",
+    "title": "Date Difference in Days",
+    "difficulty": "easy-medium",
+    "is_preset": false,
+    "raw_request": "Write Python function days_between(date1: str, date2: str) -> int returning the non-negative absolute number of days between two 'YYYY-MM-DD' Gregorian date strings regardless of argument order (days_between(a, b) == days_between(b, a)), accounting for leap years.",
+    "spec": {
+      "function_name": "days_between",
+      "signature": "def days_between(date1: str, date2: str) -> int:",
+      "behavior_summary": "Given two ISO date strings 'YYYY-MM-DD', return the non-negative integer number of days between them (absolute difference), accurately accounting for Gregorian leap years.",
+      "constraints": [
+        "Order-independent: days_between(a, b) == days_between(b, a)",
+        "Handle Gregorian leap-year rules (divisible by 4, except 100 unless 400)"
+      ]
+    },
+    "reference_solution": "from datetime import date\n\ndef days_between(date1: str, date2: str) -> int:\n    d1 = date.fromisoformat(date1.strip())\n    d2 = date.fromisoformat(date2.strip())\n    return abs((d2 - d1).days)\n",
+    "cases": [
+      {"id": "dd_t1", "split": "train", "kind": "normal", "args": ["2024-01-01", "2024-01-10"], "expected": 9},
+      {"id": "dd_t2", "split": "train", "kind": "edge", "args": ["2025-05-05", "2025-05-05"], "expected": 0},
+      {"id": "dd_t3", "split": "train", "kind": "edge", "args": ["2024-03-01", "2024-02-28"], "expected": 2},
+      {"id": "dd_t4", "split": "train", "kind": "adversarial", "args": ["2023-02-28", "2023-03-01"], "expected": 1},
+      {"id": "dd_t5", "split": "train", "kind": "adversarial", "args": ["1900-02-28", "1900-03-01"], "expected": 1},
+      {"id": "dd_h1", "split": "holdout", "kind": "normal", "args": ["2020-12-31", "2021-01-01"], "expected": 1},
+      {"id": "dd_h2", "split": "holdout", "kind": "edge", "args": ["2000-02-28", "2000-03-01"], "expected": 2},
+      {"id": "dd_h3", "split": "holdout", "kind": "edge", "args": ["2024-12-31", "2024-01-01"], "expected": 365},
+      {"id": "dd_h4", "split": "holdout", "kind": "adversarial", "args": ["2020-01-01", "2024-01-01"], "expected": 1461},
+      {"id": "dd_h5", "split": "holdout", "kind": "adversarial", "args": ["2026-06-15", "2026-06-01"], "expected": 14}
+    ]
+  }
+]

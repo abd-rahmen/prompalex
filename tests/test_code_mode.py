@@ -1,0 +1,425 @@
+"""Comprehensive tests for Code Mode: sandbox security, validation, scoring, ratchet, and UI."""
+
+from dataclasses import replace
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import pytest
+from streamlit.testing.v1 import AppTest
+
+from src.agents import AnalyzerValidationError
+from src.code_agents import (
+    CodeAnalyzerAgent,
+    CodeExecutor,
+    validate_code_analyzer_payload,
+    verify_cases_against_reference_code,
+)
+from src.code_pipeline import CodePrompalexPipeline
+from src.code_sandbox import (
+    SandboxUnavailableError,
+    build_docker_command,
+    extract_python_code,
+    run_code_in_sandbox,
+    scan_python_code,
+)
+from src.export import export_code_bundle_json
+from src.presets import load_code_tasks
+from src.schemas import (
+    ArchitectPayload,
+    CodeAnalysisResult,
+    CodeExportBundle,
+    CodeSpec,
+    CodeTestCase,
+    CodeTestCaseWire,
+    LLMResponse,
+    LLMUsage,
+)
+from tests.conftest import (
+    MockLLMClient,
+    make_test_config,
+    make_valid_code_analyzer_payload,
+)
+
+
+@pytest.mark.parametrize(
+    "bad_code",
+    [
+        "import os\ndef f(x):\n    return os.getcwd()\n",
+        "from sys import exit\ndef f(x):\n    return x\n",
+        "import subprocess\ndef f(x):\n    return x\n",
+        "import socket\ndef f(x):\n    return x\n",
+        "import requests\ndef f(x):\n    return x\n",
+        "from urllib.request import urlopen\ndef f(x):\n    return x\n",
+        "import shutil\ndef f(x):\n    return x\n",
+        "from pathlib import Path\ndef f(x):\n    return Path('a').write_text('x')\n",
+        "def f(x):\n    open('hack.txt', 'w').write('bad')\n    return x\n",
+        "def f(x):\n    return eval('x + 1')\n",
+        "def f(x):\n    exec('a = 1')\n    return x\n",
+        "def f(x):\n    return __import__('os').listdir('.')\n",
+    ],
+)
+def test_sandbox_ast_blocks_forbidden_imports_and_calls(bad_code):
+    hard = scan_python_code(
+        bad_code,
+        expected_func="f",
+        expected_sig="def f(x):",
+    )
+    assert hard.compiles is True
+    assert hard.no_forbidden_imports_or_calls is False
+    assert hard.score < 20.0
+
+
+def test_sandbox_times_out_infinite_loop(tmp_path):
+    cfg = replace(make_test_config(tmp_path), code_sandbox_timeout_seconds=0.5)
+    inf_code = "def loop_forever(n: int) -> int:\n    while True:\n        pass\n"
+    cases = [CodeTestCase(id="c1", args=[1], expected=1, split="train", kind="normal")]
+    out = run_code_in_sandbox(inf_code, "loop_forever", cases, cfg)
+    assert out.timed_out is True
+    assert out.passed_count == 0
+    assert "timed out" in out.error.lower()
+
+
+def test_sandbox_scrubs_environment_variables(tmp_path, monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_" + "sensitive_parent_secret")
+    monkeypatch.setenv("GEMINI_API_KEY", "AIza" + "SensitiveParentSecret")
+    monkeypatch.setenv("PROMPALEX_CANARY_ENV", "MUST_NOT_LEAK")
+
+    # Verify child launched with sandbox env receives ZERO parent secrets
+    proc = subprocess.run(
+        [sys.executable, "-I", "-c", "import os, json; print(json.dumps(dict(os.environ)))"],
+        env={"PYTHONIOENCODING": "utf-8"},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    assert proc.returncode == 0
+    assert "GROQ_API_KEY" not in proc.stdout
+    assert "GEMINI_API_KEY" not in proc.stdout
+    assert "PROMPALEX_CANARY_ENV" not in proc.stdout
+    assert "MUST_NOT_LEAK" not in proc.stdout
+
+    # Also confirm run_code_in_sandbox forwards scrubbed env via spy
+    captured_envs: list[dict[str, str]] = []
+    real_run = subprocess.run
+
+    def spy_run(*args, **kwargs):
+        captured_envs.append(dict(kwargs.get("env") or {}))
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", spy_run)
+    cfg = make_test_config(tmp_path)
+    out = run_code_in_sandbox(
+        "def add_one(x: int) -> int:\n    return x + 1\n",
+        "add_one",
+        [CodeTestCase(id="c1", args=[2], expected=3, split="train", kind="normal")],
+        cfg,
+    )
+    assert out.passed_count == 1
+    assert len(captured_envs) == 1
+    assert "GROQ_API_KEY" not in captured_envs[0]
+    assert "GEMINI_API_KEY" not in captured_envs[0]
+    assert captured_envs[0] == {"PYTHONIOENCODING": "utf-8"}
+
+
+def test_harness_comparison_with_floats_and_strict_bools(tmp_path):
+    cfg = make_test_config(tmp_path)
+    code = "def add_floats(a: float, b: float) -> float:\n    return a + b\n"
+    cases = [
+        # 0.1 + 0.2 == 0.30000000000000004 in IEEE-754 -> passes via math.isclose!
+        CodeTestCase(id="f1", args=[0.1, 0.2], expected=0.3, split="train", kind="edge"),
+        # Exact bool vs int must NOT confuse 1 with True
+        CodeTestCase(id="f2", args=[1, 0], expected=True, split="train", kind="adversarial"),
+    ]
+    out = run_code_in_sandbox(code, "add_floats", cases, cfg)
+    res_map = {r.case_id: r for r in out.case_results}
+    assert res_map["f1"].passed is True
+    assert res_map["f2"].passed is False
+
+
+def test_docker_command_and_missing_docker_handling(tmp_path, monkeypatch):
+    cmd = build_docker_command(tmp_path, "python:3.12-slim")
+    joined = " ".join(cmd)
+    assert "--network none" in joined
+    assert "--read-only" in joined
+    assert "--memory 256m" in joined
+    assert "--cpus 1.0" in joined
+    assert f"{tmp_path}:/work:ro" in cmd
+
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    cfg = make_test_config(tmp_path)
+    with pytest.raises(SandboxUnavailableError, match="Docker CLI not found"):
+        run_code_in_sandbox(
+            "def f(x):\n    return x\n",
+            "f",
+            [CodeTestCase(id="c1", args=[1], expected=1, split="train", kind="normal")],
+            cfg,
+            use_docker=True,
+        )
+
+
+def test_code_analyzer_schema_count_and_reask(tmp_path):
+    cfg = make_test_config(tmp_path)
+    bad = make_valid_code_analyzer_payload()
+    bad.cases = bad.cases[:8]  # Only 8 instead of 12 (6 train + 6 holdout)
+
+    train_c, hold_c, errs = validate_code_analyzer_payload(bad, cfg)
+    assert any("holdout cases must have exactly 6" in e for e in errs)
+
+    good = make_valid_code_analyzer_payload()
+
+    def handler(_sys: str, user_prompt: str, idx: int):
+        assert "<raw_request>" in user_prompt and "</raw_request>" in user_prompt
+        return bad if idx == 0 else good
+
+    import asyncio
+
+    mock = MockLLMClient(code_analyzer_handler=handler)
+    res = asyncio.run(CodeAnalyzerAgent(mock, cfg).analyze("add two floats"))
+    assert len(res.train_cases) == 6
+    assert len(res.holdout_cases) == 6
+    assert len(mock.calls) == 2
+
+    mock_fail = MockLLMClient(code_analyzer_handler=lambda _s, _u, _i: bad)
+    with pytest.raises(AnalyzerValidationError):
+        asyncio.run(CodeAnalyzerAgent(mock_fail, cfg).analyze("add two floats"))
+
+
+async def test_reference_validation_discards_wrong_tests_and_detects_unreliable(tmp_path):
+    cfg = make_test_config(tmp_path)
+    wire = make_valid_code_analyzer_payload()
+    # Corrupt 1 train case and 1 holdout case -> 5/6 train and 5/6 holdout survive (reliable=True)
+    wire.cases[0] = CodeTestCaseWire(
+        id="t1", args_json="[0.1, 0.2]", expected_json="999.0", split="train", kind="normal"
+    )
+    wire.cases[6] = CodeTestCaseWire(
+        id="h1", args_json="[2.0, 3.0]", expected_json="-10.0", split="holdout", kind="normal"
+    )
+
+    mock = MockLLMClient(code_analyzer_handler=lambda _s, _u, _i: wire)
+    res = await CodePrompalexPipeline(mock, cfg).run("add two floats")
+    assert res.validation.discarded_train_count == 1
+    assert res.validation.discarded_holdout_count == 1
+    assert len(res.validation.validated_train) == 5
+    assert len(res.validation.validated_holdout) == 5
+    assert res.validation.reliable is True
+
+    # Now corrupt 3 train cases -> only 3 survive (< 4) -> "tests not reliable for this task"
+    bad_wire = make_valid_code_analyzer_payload()
+    for i in range(3):
+        bad_wire.cases[i] = CodeTestCaseWire(
+            id=f"t{i + 1}",
+            args_json="[1.0, 2.0]",
+            expected_json="999.0",
+            split="train",
+            kind="normal",
+        )
+    mock_unreliable = MockLLMClient(code_analyzer_handler=lambda _s, _u, _i: bad_wire)
+    res_unrel = await CodePrompalexPipeline(mock_unreliable, cfg).run(
+        "add two floats", use_analyzer_cache=False
+    )
+    assert res_unrel.validation.reliable is False
+    assert res_unrel.stop_reason == "tests_not_reliable"
+    assert res_unrel.status_message == "tests not reliable for this task"
+    assert res_unrel.iterations == []
+
+
+async def test_code_scoring_weights_and_hard_checks(tmp_path):
+    cfg = make_test_config(tmp_path)
+    spec = CodeSpec(
+        function_name="add_floats",
+        signature="def add_floats(a: float, b: float) -> float:",
+        behavior_summary="Sum two floats.",
+    )
+    cases = [
+        CodeTestCase(id="c1", args=[1.0, 2.0], expected=3.0, split="train", kind="normal"),
+        CodeTestCase(id="c2", args=[2.0, 3.0], expected=5.0, split="train", kind="normal"),
+    ]
+
+    # Passes 1/2 tests (35.0) + top-level print drops hard checks to 15.0 + efficiency 10.0 = 60.0
+    def exec_handler(_sys: str, _user: str, _idx: int) -> LLMResponse:
+        code = (
+            "```python\n"
+            "print('side effect')\n"
+            "def add_floats(a: float, b: float) -> float:\n"
+            "    if a == 1.0:\n"
+            "        return 3.0\n"
+            "    return 0.0\n"
+            "```"
+        )
+        return LLMResponse(
+            content=code,
+            model_used="qwen/qwen3.8-27b",
+            latency_ms=10.0,
+            usage=LLMUsage(prompt_tokens=20, completion_tokens=20, total_tokens=40),
+        )
+
+    mock = MockLLMClient(executor_handler=exec_handler)
+    ev = await CodeExecutor(mock, cfg).evaluate_prompt(
+        prompt_text="Write add_floats", spec=spec, cases=cases
+    )
+    assert len(ev.runs) == 3
+    assert ev.mean_pass_rate == 0.5
+    assert ev.runs[0].tests_score == 35.0
+    assert ev.runs[0].hard_checks.no_top_level_side_effects is False
+    assert ev.runs[0].hard_checks.score == 15.0
+    assert ev.runs[0].efficiency_score == 10.0
+    assert ev.mean_score == 60.0
+
+
+async def test_code_full_pipeline_ratchet_and_holdout_isolation(tmp_path):
+    cfg = make_test_config(tmp_path)
+
+    # Baseline misses negative numbers; Iter 1 is worse; Iter 2 fixes negative numbers!
+    def exec_handler(prompt: str, _user: str, _idx: int) -> LLMResponse:
+        if "FIX_ALL" in prompt:
+            code = "```python\ndef add_floats(a: float, b: float) -> float:\n    return a + b\n```"
+        elif "WORSE" in prompt:
+            code = "```python\ndef add_floats(a: float, b: float) -> float:\n    return 0.0\n```"
+        else:
+            code = (
+                "```python\n"
+                "def add_floats(a: float, b: float) -> float:\n"
+                "    return abs(a) + abs(b)\n"
+                "```"
+            )
+        return LLMResponse(
+            content=code,
+            model_used="qwen/qwen3.8-27b",
+            latency_ms=10.0,
+            usage=LLMUsage(prompt_tokens=25, completion_tokens=20, total_tokens=45),
+        )
+
+    architect_seen_prompts: list[str] = []
+
+    def arch_handler(_sys: str, user_prompt: str, idx: int):
+        architect_seen_prompts.append(user_prompt)
+        # Holdout cases and reference solution must NEVER reach Architect
+        assert "h1" not in user_prompt
+        assert "-1000.5" not in user_prompt
+        assert "hand_written" not in user_prompt
+        if idx == 0:
+            p = ArchitectPayload(
+                refined_prompt="WORSE: always return zero.",
+                changes_made=["Bad attempt"],
+                targeted_failure="Wrong sign handling",
+            )
+        else:
+            p = ArchitectPayload(
+                refined_prompt="FIX_ALL: preserve signed arithmetic without abs().",
+                changes_made=["Preserve negative signs"],
+                targeted_failure="Negative numbers failed",
+            )
+        return p, "openai/gpt-oss-120b"
+
+    mock = MockLLMClient(executor_handler=exec_handler, architect_handler=arch_handler)
+    res = await CodePrompalexPipeline(mock, cfg).run("write add_floats")
+
+    assert len(architect_seen_prompts) == 2
+    assert res.iterations[1].kept_prompt is False  # Worse mutation discarded!
+    assert res.iterations[2].kept_prompt is True
+    assert "FIX_ALL" in res.best_prompt
+    assert res.best_train_score == 100.0
+    assert res.holdout_report is not None
+    assert res.holdout_report.best_holdout_score == 100.0
+    assert "Verified by running 12 tests, 6 of them hidden." in res.verification_label
+
+    bundle = CodeExportBundle.model_validate_json(export_code_bundle_json(res))
+    assert bundle.spec.function_name == "add_floats"
+    assert len(bundle.validated_train) == 6
+    assert len(bundle.validated_holdout) == 6
+
+
+def test_hand_written_code_tasks_all_valid(tmp_path):
+    cfg = make_test_config(tmp_path)
+    tasks = load_code_tasks()
+    assert len(tasks) == 8
+    for task in tasks:
+        assert len(task["cases"]) >= 8
+        analysis = CodeAnalysisResult(
+            spec=CodeSpec(**task["spec"]),
+            train_cases=[CodeTestCase(**c) for c in task["cases"] if c["split"] == "train"],
+            holdout_cases=[CodeTestCase(**c) for c in task["cases"] if c["split"] == "holdout"],
+        )
+        rep = verify_cases_against_reference_code(
+            ref_code=task["reference_solution"],
+            ref_model="hand_written",
+            analysis=analysis,
+            config=cfg,
+        )
+        assert rep.reliable is True, (
+            f"Task {task['id']} failed self-validation: {rep.discarded_cases}"
+        )
+        assert rep.discarded_cases == []
+
+
+def test_extract_python_code_strips_unclosed_truncated_fence():
+    truncated = "```python\ndef parse_csv_line(line: str) -> list[str]:\n    return []\n"
+    extracted, single_ok = extract_python_code(truncated)
+    assert single_ok is False
+    assert extracted.startswith("def parse_csv_line")
+    assert "```" not in extracted
+
+
+def test_hand_written_hard_code_tasks_all_valid(tmp_path):
+    cfg = make_test_config(tmp_path)
+    tasks = load_code_tasks(dataset="hard")
+    assert len(tasks) == 8
+    for task in tasks:
+        assert len(task["cases"]) >= 10
+        analysis = CodeAnalysisResult(
+            spec=CodeSpec(**task["spec"]),
+            train_cases=[CodeTestCase(**c) for c in task["cases"] if c["split"] == "train"],
+            holdout_cases=[CodeTestCase(**c) for c in task["cases"] if c["split"] == "holdout"],
+        )
+        rep = verify_cases_against_reference_code(
+            ref_code=task["reference_solution"],
+            ref_model="hand_written",
+            analysis=analysis,
+            config=cfg,
+        )
+        assert rep.reliable is True, (
+            f"Hard task {task['id']} failed validation: {rep.discarded_cases}"
+        )
+        assert rep.discarded_cases == []
+
+
+async def test_code_pipeline_circuit_breaker_override(tmp_path):
+    cfg = replace(make_test_config(tmp_path), circuit_breaker_seconds=0.0)
+    mock = MockLLMClient()
+    res_demo = await CodePrompalexPipeline(mock, cfg).run("write merge_intervals")
+    assert res_demo.stop_reason == "circuit_breaker"
+
+    mock2 = MockLLMClient()
+    res_bench = await CodePrompalexPipeline(mock2, cfg).run(
+        "write merge_intervals",
+        use_analyzer_cache=False,
+        circuit_breaker_seconds=30.0,
+    )
+    assert res_bench.stop_reason != "circuit_breaker"
+
+
+async def test_ui_code_mode_renders_and_loads_cached_run(tmp_path, monkeypatch):
+    cfg = make_test_config(tmp_path)
+    mock = MockLLMClient()
+    await CodePrompalexPipeline(mock, cfg).run("write a function that merges overlapping intervals")
+
+    monkeypatch.setenv("PROMPALEX_CACHE_DIR", str(cfg.cache_dir))
+    app_path = Path(__file__).resolve().parent.parent / "app.py"
+    at = AppTest.from_file(str(app_path)).run(timeout=15)
+    assert not at.exception
+
+    # Top-level mode selector has Text | Media | Code
+    assert list(at.radio[0].options) == ["Text", "Media", "Code"]
+
+    at.radio[0].set_value("Code").run(timeout=15)
+    assert not at.exception
+    assert any("best-effort protection" in c.value for c in at.caption)
+
+    load_btn = next(b for b in at.button if b.label == "Load cached run")
+    load_btn.click().run(timeout=15)
+    assert not at.exception
+    assert any("Validated Test Suite" in s.value for s in at.subheader)
+    assert any("Side-by-Side Proof" in s.value for s in at.subheader)
