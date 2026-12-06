@@ -129,9 +129,15 @@ class PrompalexPipeline:
         save_run_cache: bool = True,
         resume_run_id: str | None = None,
         auto_resume: bool = True,
+        circuit_breaker_seconds: float | None = None,
     ) -> OptimizationResult:
         """Run Analyzer, baseline, train-ratchet iterations, and single holdout verification."""
         pipeline_start = time.perf_counter()
+        active_circuit_breaker = (
+            self.config.circuit_breaker_seconds
+            if circuit_breaker_seconds is None
+            else circuit_breaker_seconds
+        )
         cleaned_prompt = raw_prompt.strip()
         if not cleaned_prompt:
             raise ValueError("raw_prompt cannot be empty")
@@ -309,7 +315,7 @@ class PrompalexPipeline:
             if no_gain_streak >= self.config.plateau_patience:
                 stop_reason = "plateau"
                 break
-            if elapsed >= self.config.circuit_breaker_seconds:
+            if elapsed >= active_circuit_breaker:
                 stop_reason = "circuit_breaker"
                 await self._emit(
                     trace_events,
@@ -319,7 +325,7 @@ class PrompalexPipeline:
                     iteration=iteration,
                     message=(
                         f"Circuit breaker triggered at {elapsed:.2f}s "
-                        f"(limit {self.config.circuit_breaker_seconds:.0f}s); returning best so far"
+                        f"(limit {active_circuit_breaker:.0f}s); returning best so far"
                     ),
                     score=best_train_score,
                 )
@@ -346,7 +352,7 @@ class PrompalexPipeline:
 
             # Check circuit breaker before executing candidate batch
             elapsed = time.perf_counter() - pipeline_start
-            if elapsed >= self.config.circuit_breaker_seconds:
+            if elapsed >= active_circuit_breaker:
                 stop_reason = "circuit_breaker"
                 await self._emit(
                     trace_events,
@@ -355,8 +361,8 @@ class PrompalexPipeline:
                     stage="ratchet",
                     iteration=iteration,
                     message=(
-                        f"Circuit breaker triggered at {elapsed:.2f}s before execution; "
-                        "returning best so far"
+                        f"Circuit breaker triggered at {elapsed:.2f}s before execution "
+                        f"(limit {active_circuit_breaker:.0f}s); returning best so far"
                     ),
                     score=best_train_score,
                 )

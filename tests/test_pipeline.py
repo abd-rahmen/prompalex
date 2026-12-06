@@ -536,3 +536,17 @@ async def test_judge_flags_unverified_non_verbatim_evidence_quotes(tmp_path):
     assert verdicts["C3"].quote_verified is False
     assert verdicts["C4"].quote_verified is False
     assert verdicts["C5"].quote_verified is True  # empty quote allowed when missing
+
+
+async def test_pipeline_run_circuit_breaker_override(tmp_path):
+    """Per-call circuit_breaker_seconds overrides config default (used by 900s benchmarks)."""
+    cfg = replace(make_test_config(tmp_path), circuit_breaker_seconds=0.0)
+    res_default = await PrompalexPipeline(MockLLMClient(), cfg).run("Summarize feedback.")
+    assert res_default.stop_reason == "circuit_breaker"
+
+    res_override = await PrompalexPipeline(MockLLMClient(), cfg).run(
+        "Summarize feedback.",
+        circuit_breaker_seconds=900.0,
+    )
+    assert res_override.stop_reason != "circuit_breaker"
+    assert res_override.stop_reason in {"target_reached", "plateau", "max_iterations"}
