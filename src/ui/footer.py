@@ -14,6 +14,7 @@ from src.schemas import (
     MediaOptimizationResult,
     OptimizationResult,
 )
+from src.ui.header import logo_img_tags
 from src.ui.i18n import UILang
 
 
@@ -105,6 +106,7 @@ def render_footer(
     )
     st.html(
         f'<footer class="pp-footer">'
+        f'<div class="pp-footer-brand">{logo_img_tags("pp-footer-logo")}<span>Prompalex</span></div>'
         f'<p dir="auto">{escape(honesty)}</p>'
         f'<p dir="auto">{links_html}</p>'
         f'<p dir="auto">{escape(ai_note)}</p>'

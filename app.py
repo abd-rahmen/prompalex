@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 import queue
 import threading
 import time
@@ -40,8 +41,11 @@ from src.ui.timeline import format_friendly_error, render_timeline_html
 
 __all__ = ["_pick_adversarial_proof", "main"]
 
+_FAVICON_PATH = Path(__file__).resolve().parent / "src" / "ui" / "assets" / "favicon-32.png"
+
 st.set_page_config(
     page_title="Prompalex",
+    page_icon=str(_FAVICON_PATH) if _FAVICON_PATH.exists() else None,
     layout="centered",
     initial_sidebar_state="collapsed",
 )

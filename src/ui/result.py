@@ -180,19 +180,19 @@ def _render_prompt_diff(before: str, after: str, lang: UILang) -> None:
 def _chart_palette(theme: ThemeChoice) -> dict[str, str]:
     if theme == "Dark":
         return {
-            "surface": "#1E1C19",
-            "border": "#302D28",
-            "fg": "#F1EDE6",
-            "muted": "#ACA69C",
-            "accent": "#E58B3A",
+            "surface": "#131C31",
+            "border": "#24304A",
+            "fg": "#F6F3EA",
+            "muted": "#9CA6B8",
+            "accent": "#6EA2FF",
             "pass": "#6FD09C",
         }
     return {
-        "surface": "#F2EEE5",
-        "border": "#DFDAD0",
-        "fg": "#1C1B19",
-        "muted": "#5A554E",
-        "accent": "#9A4306",
+        "surface": "#F4EFE1",
+        "border": "#DDD7C7",
+        "fg": "#0F172A",
+        "muted": "#525B6B",
+        "accent": "#0137AE",
         "pass": "#1E5F43",
     }
 
@@ -212,8 +212,8 @@ def _render_score_chart(
         return
 
     pal = _chart_palette(theme)
-    w, h = 680, 210
-    pad_l, pad_r, pad_t, pad_b = 48, 34, 26, 36
+    w, h = 680, 240
+    pad_l, pad_r, pad_t, pad_b = 54, 34, 46, 44
     plot_w = w - pad_l - pad_r
     plot_h = h - pad_t - pad_b
 
@@ -231,7 +231,17 @@ def _render_score_chart(
 
     grid_lines: list[str] = [
         f'<rect x="0.5" y="0.5" width="{w - 1}" height="{h - 1}" rx="8" '
-        f'fill="{pal["surface"]}" stroke="{pal["border"]}" />'
+        f'fill="{pal["surface"]}" stroke="{pal["border"]}" />',
+        f'<text x="16" y="20" fill="{pal["muted"]}" font-size="10" '
+        f'font-family="sans-serif">Score (0–100)</text>',
+        f'<line x1="{w - 220}" y1="16" x2="{w - 202}" y2="16" '
+        f'stroke="{pal["accent"]}" stroke-width="2.2" />',
+        f'<text x="484" y="20" fill="{pal["fg"]}" font-size="10" '
+        f'font-family="sans-serif">Optimized</text>',
+        f'<line x1="{w - 134}" y1="16" x2="{w - 116}" y2="16" '
+        f'stroke="{pal["muted"]}" stroke-width="1.6" stroke-dasharray="4 3" />',
+        f'<text x="570" y="20" fill="{pal["muted"]}" font-size="10" '
+        f'font-family="sans-serif">Baseline / Cand.</text>',
     ]
     for tick in (0, 50, 100):
         yy = _y(float(tick))
@@ -255,7 +265,7 @@ def _render_score_chart(
         )
     if len(best_scores) > 1:
         marks.append(
-            f'<polyline fill="none" stroke="{pal["accent"]}" stroke-width="2.2" points="{best_pts}" />'
+            f'<polyline fill="none" stroke="{pal["accent"]}" stroke-width="2.4" points="{best_pts}" />'
         )
 
     for i, (lbl, c_s, b_s) in enumerate(zip(labels, candidate_scores, best_scores, strict=True)):
@@ -267,7 +277,7 @@ def _render_score_chart(
             f'fill="{pal["fg"]}" font-size="11" font-family="monospace">{b_s:.0f}</text>'
         )
         marks.append(
-            f'<text x="{cx:.1f}" y="{h - 12}" text-anchor="middle" '
+            f'<text x="{cx:.1f}" y="{h - 22}" text-anchor="middle" '
             f'fill="{pal["muted"]}" font-size="11" font-family="sans-serif">{escape(lbl)}</text>'
         )
 
@@ -280,9 +290,14 @@ def _render_score_chart(
             f'fill="{pal["pass"]}" font-size="11" font-family="monospace">{holdout_score:.0f}</text>'
         )
         marks.append(
-            f'<text x="{hx:.1f}" y="{h - 12}" text-anchor="middle" '
+            f'<text x="{hx:.1f}" y="{h - 22}" text-anchor="middle" '
             f'fill="{pal["muted"]}" font-size="11" font-family="sans-serif">Holdout</text>'
         )
+
+    marks.append(
+        f'<text x="{pad_l + plot_w / 2:.1f}" y="{h - 6}" text-anchor="middle" '
+        f'fill="{pal["muted"]}" font-size="10" font-family="sans-serif">Step</text>'
+    )
 
     svg = (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}">'

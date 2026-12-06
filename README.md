@@ -1,3 +1,11 @@
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo/logo-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo/logo-light.png" />
+    <img alt="Prompalex Logo" src="docs/assets/logo/logo-light.png" width="140" />
+  </picture>
+</div>
+
 # Prompalex
 
 [![CI](../../actions/workflows/ci.yml/badge.svg)](.github/workflows/ci.yml)

@@ -3,18 +3,18 @@
 @import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap");
 
 :root {
-  /* Palette: warm neutral editorial light theme (WCAG AA/AAA verified) */
-  --bg: #F9F7F2;
-  --surface: #F2EEE5;
-  --fg: #1C1B19;
-  --fg-muted: #5A554E;
-  --border: #DFDAD0;
-  --border-subtle: #EAE5DC;
+  /* Palette: warm off-white & cobalt blue sampled from Orbital PR logo (WCAG AAA verified) */
+  --bg: #FDF9EE;
+  --surface: #F4EFE1;
+  --fg: #0F172A;
+  --fg-muted: #525B6B;
+  --border: #DDD7C7;
+  --border-subtle: #EAE4D4;
 
-  /* Single editorial accent: burnt ochre (links, primary action, improved delta) */
-  --accent: #9A4306;
-  --accent-hover: #7E3604;
-  --accent-fg: #FFFFFF;
+  /* Single editorial accent: sampled logo cobalt blue (primary action, links, focus, delta, chart) */
+  --accent: #0137AE;
+  --accent-hover: #0D45C0;
+  --accent-fg: #FDF9EE;
 
   /* Small semantic tones (text/border/dot only, never large fills) */
   --sem-pass: #1E5F43;
@@ -49,48 +49,48 @@
 
 @media (prefers-color-scheme: dark) {
   [data-testid="stAppViewContainer"]:not(:has(#prompalex-light-marker)) {
-    --bg: #151412;
-    --surface: #1E1C19;
-    --fg: #F1EDE6;
-    --fg-muted: #ACA69C;
-    --border: #302D28;
-    --border-subtle: #272420;
-    --accent: #E58B3A;
-    --accent-hover: #EE9E55;
-    --accent-fg: #151412;
+    --bg: #0B1120;
+    --surface: #131C31;
+    --fg: #F6F3EA;
+    --fg-muted: #9CA6B8;
+    --border: #24304A;
+    --border-subtle: #1A243B;
+    --accent: #6EA2FF;
+    --accent-hover: #8FB7FF;
+    --accent-fg: #0B1120;
     --sem-pass: #6FD09C;
-    --sem-pass-bg: rgba(111, 208, 156, 0.11);
+    --sem-pass-bg: rgba(111, 208, 156, 0.12);
     --sem-fail: #F08C82;
-    --sem-fail-bg: rgba(240, 140, 130, 0.11);
+    --sem-fail-bg: rgba(240, 140, 130, 0.12);
   }
 }
 
 [data-testid="stAppViewContainer"]:has(#prompalex-dark-marker) {
-  --bg: #151412;
-  --surface: #1E1C19;
-  --fg: #F1EDE6;
-  --fg-muted: #ACA69C;
-  --border: #302D28;
-  --border-subtle: #272420;
-  --accent: #E58B3A;
-  --accent-hover: #EE9E55;
-  --accent-fg: #151412;
+  --bg: #0B1120;
+  --surface: #131C31;
+  --fg: #F6F3EA;
+  --fg-muted: #9CA6B8;
+  --border: #24304A;
+  --border-subtle: #1A243B;
+  --accent: #6EA2FF;
+  --accent-hover: #8FB7FF;
+  --accent-fg: #0B1120;
   --sem-pass: #6FD09C;
-  --sem-pass-bg: rgba(111, 208, 156, 0.11);
+  --sem-pass-bg: rgba(111, 208, 156, 0.12);
   --sem-fail: #F08C82;
-  --sem-fail-bg: rgba(240, 140, 130, 0.11);
+  --sem-fail-bg: rgba(240, 140, 130, 0.12);
 }
 
 [data-testid="stAppViewContainer"]:has(#prompalex-light-marker) {
-  --bg: #F9F7F2;
-  --surface: #F2EEE5;
-  --fg: #1C1B19;
-  --fg-muted: #5A554E;
-  --border: #DFDAD0;
-  --border-subtle: #EAE5DC;
-  --accent: #9A4306;
-  --accent-hover: #7E3604;
-  --accent-fg: #FFFFFF;
+  --bg: #FDF9EE;
+  --surface: #F4EFE1;
+  --fg: #0F172A;
+  --fg-muted: #525B6B;
+  --border: #DDD7C7;
+  --border-subtle: #EAE4D4;
+  --accent: #0137AE;
+  --accent-hover: #0D45C0;
+  --accent-fg: #FDF9EE;
   --sem-pass: #1E5F43;
   --sem-pass-bg: rgba(30, 95, 67, 0.08);
   --sem-fail: #9B2C2C;
@@ -154,6 +154,64 @@ body,
   display: none;
   height: 0;
   overflow: hidden;
+}
+
+/* Brand lockup & theme-adaptive logo mark */
+.pp-brand-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 var(--sp-1) 0;
+}
+
+.pp-header-logo {
+  width: 40px;
+  height: auto;
+  display: block;
+  flex-shrink: 0;
+}
+
+.pp-footer-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: var(--sp-1);
+}
+
+.pp-footer-logo {
+  width: 24px;
+  height: auto;
+  display: block;
+  flex-shrink: 0;
+}
+
+.pp-logo-dark {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  [data-testid="stAppViewContainer"]:not(:has(#prompalex-light-marker)) .pp-logo-light {
+    display: none;
+  }
+  [data-testid="stAppViewContainer"]:not(:has(#prompalex-light-marker)) .pp-logo-dark {
+    display: block;
+  }
+}
+
+[data-testid="stAppViewContainer"]:has(#prompalex-dark-marker) .pp-logo-light {
+  display: none;
+}
+
+[data-testid="stAppViewContainer"]:has(#prompalex-dark-marker) .pp-logo-dark {
+  display: block;
+}
+
+[data-testid="stAppViewContainer"]:has(#prompalex-light-marker) .pp-logo-light {
+  display: block;
+}
+
+[data-testid="stAppViewContainer"]:has(#prompalex-light-marker) .pp-logo-dark {
+  display: none;
 }
 
 /* Headings & links */

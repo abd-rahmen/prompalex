@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
@@ -13,6 +15,25 @@ from src.ui.i18n import UILang, contains_arabic, t
 ThemeChoice = Literal["Light", "Dark", "Auto"]
 
 _STYLES_PATH = Path(__file__).with_name("styles.css")
+_ASSETS_DIR = Path(__file__).resolve().parent / "assets"
+
+
+@lru_cache(maxsize=2)
+def _load_logo_b64(filename: str) -> str:
+    data = (_ASSETS_DIR / filename).read_bytes()
+    return base64.b64encode(data).decode("ascii")
+
+
+def logo_img_tags(css_class: str = "pp-header-logo") -> str:
+    """Return dual light/dark logo <img> tags swapped purely by CSS theme rules."""
+    light_b64 = _load_logo_b64("logo-mark.png")
+    dark_b64 = _load_logo_b64("logo-mark-dark.png")
+    return (
+        f'<img class="{css_class} pp-logo-light" src="data:image/png;base64,{light_b64}" '
+        f'alt="Prompalex logo" />'
+        f'<img class="{css_class} pp-logo-dark" src="data:image/png;base64,{dark_b64}" '
+        f'alt="Prompalex logo" />'
+    )
 
 
 def load_styles() -> None:
@@ -51,7 +72,10 @@ def render_header() -> tuple[RunMode, str, UILang, ThemeChoice]:
 
     col_title, col_lang = st.columns([4, 2])
     with col_title:
-        st.html('<h1 class="pp-title">Prompalex</h1>')
+        st.html(
+            f'<div class="pp-brand-row">{logo_img_tags("pp-header-logo")}'
+            f'<h1 class="pp-title">Prompalex</h1></div>'
+        )
     with col_lang:
         selected_lang = st.segmented_control(
             "Language",
