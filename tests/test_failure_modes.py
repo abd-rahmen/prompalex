@@ -227,3 +227,135 @@ async def test_arabic_and_prompt_injection_inputs_handled_cleanly(tmp_path):
     res_inj = await PrompalexPipeline(mock, cfg).run(injection_prompt)
     assert "<raw_prompt>\n" + injection_prompt + "\n</raw_prompt>" in seen_analyzer_user_prompts[-1]
     assert res_inj.best_prompt
+
+
+async def test_simulated_5xx_gives_clear_error_after_retries(tmp_path):
+    """Simulated HTTP 503 / 5xx retries and then raises a clear LLMClientError message."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    import groq
+    import httpx
+    import pytest
+
+    from src.llm import LLMClientError, MultiProviderLLMClient
+
+    cfg = replace(
+        make_test_config(tmp_path),
+        groq_api_key="test-key",
+        llm_max_retries=1,
+        llm_backoff_base_seconds=0.0,
+        llm_backoff_max_seconds=0.0,
+    )
+    attempts = 0
+
+    class FakeCompletions:
+        async def create(self, **kwargs):
+            nonlocal attempts
+            attempts += 1
+            raise groq.InternalServerError(
+                "Service unavailable (503)",
+                response=httpx.Response(
+                    503, request=httpx.Request("POST", "https://api.example.com")
+                ),
+                body=None,
+            )
+
+    client = MultiProviderLLMClient(
+        cfg,
+        groq_client=SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions())),
+    )
+    with pytest.raises(LLMClientError, match="failed after retries"):
+        await client.generate_text(
+            role="executor",
+            model="qwen/qwen3.8-27b",
+            system_prompt="sys",
+            user_prompt="usr",
+            temperature=0.0,
+        )
+    assert attempts == 2
+
+
+async def test_timeout_gives_clear_error_after_retries(tmp_path):
+    """Simulated call timeout retries up to budget and surfaces a clear LLMClientError."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    import pytest
+
+    from src.llm import LLMClientError, MultiProviderLLMClient
+
+    cfg = replace(
+        make_test_config(tmp_path),
+        groq_api_key="test-key",
+        llm_max_retries=1,
+        llm_backoff_base_seconds=0.0,
+        llm_backoff_max_seconds=0.0,
+    )
+    attempts = 0
+
+    class FakeCompletions:
+        async def create(self, **kwargs):
+            nonlocal attempts
+            attempts += 1
+            raise TimeoutError("simulated socket read timeout")
+
+    client = MultiProviderLLMClient(
+        cfg,
+        groq_client=SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions())),
+    )
+    with pytest.raises(LLMClientError, match="failed after retries"):
+        await client.generate_text(
+            role="executor",
+            model="qwen/qwen3.8-27b",
+            system_prompt="sys",
+            user_prompt="usr",
+            temperature=0.0,
+        )
+    assert attempts == 2
+
+
+def test_app_surfaces_missing_keys_empty_input_and_pipeline_errors_cleanly(tmp_path, monkeypatch):
+    """UI catches missing API keys, empty input, and simulated LLM failures without crashing."""
+    from pathlib import Path
+
+    from streamlit.testing.v1 import AppTest
+
+    from src.llm import LLMClientError
+
+    app_path = Path(__file__).resolve().parent.parent / "app.py"
+    monkeypatch.setenv("PROMPALEX_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("GROQ_API_KEY", "")
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+
+    at = AppTest.from_file(str(app_path))
+    at.run(timeout=15)
+    assert not at.exception
+
+    # Missing keys produce explicit error banner
+    opt_btn = next(b for b in at.button if b.label == "Optimize & Verify")
+    opt_btn.click().run(timeout=15)
+    assert not at.exception
+    assert any("Missing required API key" in e.value for e in at.error)
+
+    # With keys set: empty prompt shows warning cleanly
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini")
+    at2 = AppTest.from_file(str(app_path))
+    at2.run(timeout=15)
+    at2.text_area[0].set_value("   ")
+    next(b for b in at2.button if b.label == "Optimize & Verify").click().run(timeout=15)
+    assert not at2.exception
+    assert any("Please enter a prompt" in w.value for w in at2.warning)
+
+    # Simulated pipeline failure renders st.error rather than crashing
+    async def _fail_run(*args, **kwargs):
+        raise LLMClientError("Simulated 503 upstream failure")
+
+    monkeypatch.setattr(PrompalexPipeline, "run", _fail_run)
+    at3 = AppTest.from_file(str(app_path))
+    at3.run(timeout=15)
+    at3.text_area[0].set_value("Extract key facts from customer review as JSON.")
+    next(b for b in at3.button if b.label == "Optimize & Verify").click().run(timeout=15)
+    assert not at3.exception
+    assert any("Simulated 503 upstream failure" in e.value for e in at3.error)
