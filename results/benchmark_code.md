@@ -1,8 +1,8 @@
-# Prompalex Code Mode Benchmark Results
+# Prompalex Code Mode Standard Benchmark (eval/code_tasks.json)
 
-_Generated on 2026-12-06 10:49 UTC from real runs (3 runs/prompt at temp=0.2; max_tokens=950; sandbox=subprocess; benchmark circuit breaker=900s)._
+_Generated on 2026-12-06 11:17 UTC from real runs (3 runs/prompt at temp=0.2; max_tokens=950; sandbox=subprocess; benchmark circuit breaker=900s)._
 
-### Standard Set (eval/code_tasks.json) Aggregate Summary (8 Tasks)
+### Aggregate Summary (8 Tasks)
 
 | Metric | Baseline | Prompalex Optimized | Delta |
 | --- | ---: | ---: | ---: |
@@ -10,64 +10,36 @@ _Generated on 2026-12-06 10:49 UTC from real runs (3 runs/prompt at temp=0.2; ma
 | Mean Holdout Pass Rate | 100.0% | 100.0% | +0.0% |
 | Mean Train Composite Score | 100.00 | 100.00 | +0.00 |
 | Mean Holdout Composite Score | 100.00 | 100.00 | +0.00 |
-| Stopped Early (Breaker / Unreliable) | — | 0/8 | — |
+| Paired Holdout Diff (Mean / Spread) | — | +0.0% (+0.0%..+0.0%) | Descriptive only |
+| Stopped Early (Circuit Breaker / Unreliable) | — | 0/8 | — |
 | Overfitting Warnings | — | 0/8 | — |
-| Total Tokens | — | 12,390 | — |
-| Total Wall Time (s) | — | 345.85s | — |
+| Total Tokens | — | 12,757 | — |
+| Total Wall Time (s) | — | 306.41s | — |
+| Cost Proxy (USD @ $0.20/1M tok) | — | $0.00255 | — |
 
-### Standard Set (eval/code_tasks.json) Per-Task Results (3 Runs Each)
+### Per-Task Results (3 Runs Each)
 
-| Task | Difficulty | Base Train Pass (Spread) | Best Train Pass (Spread) | Base Holdout Pass (Spread) | Best Holdout Pass (Spread) | Holdout Pass Delta | Overfit | Stopped Early | Stop Reason | Tokens | Time (s) |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | :---: | :---: | --- | ---: | ---: |
-| `interval_merge` | easy-medium | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | +0.0% | No | No | `target_reached` | 1,673 | 57.19 |
-| `balanced_brackets` | easy | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | +0.0% | No | No | `target_reached` | 1,130 | 14.29 |
-| `parse_csv_line` | medium | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | +0.0% | No | No | `target_reached` | 2,540 | 90.95 |
-| `roman_numerals` | easy | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | +0.0% | No | No | `target_reached` | 1,608 | 61.49 |
-| `flatten_nested_list` | easy | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | +0.0% | No | No | `target_reached` | 870 | 14.06 |
-| `top_k_frequent` | medium | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | +0.0% | No | No | `target_reached` | 1,212 | 4.02 |
-| `tunisian_phone` | medium | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | +0.0% | No | No | `target_reached` | 2,043 | 54.03 |
-| `date_difference` | easy-medium | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | +0.0% | No | No | `target_reached` | 1,314 | 49.81 |
+| Task | Difficulty | Base Train Pass (Spread) | Best Train Pass (Spread) | Base Holdout Pass (Spread) | Best Holdout Pass (Spread) | Paired Holdout Diff (Run Spread) | Overfit | Stopped Early | Stop Reason | Tokens | Cost Proxy | Time (s) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | :---: | :---: | --- | ---: | ---: | ---: |
+| `interval_merge` | easy-medium | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | +0.0% (+0.0%..+0.0%) | No | No | `target_reached` | 1,754 | $0.00035 | 2.96 |
+| `balanced_brackets` | easy | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | +0.0% (+0.0%..+0.0%) | No | No | `target_reached` | 1,122 | $0.00022 | 30.00 |
+| `parse_csv_line` | medium | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | +0.0% (+0.0%..+0.0%) | No | No | `target_reached` | 2,852 | $0.00057 | 93.73 |
+| `roman_numerals` | easy | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | +0.0% (+0.0%..+0.0%) | No | No | `target_reached` | 1,594 | $0.00032 | 57.02 |
+| `flatten_nested_list` | easy | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | +0.0% (+0.0%..+0.0%) | No | No | `target_reached` | 870 | $0.00017 | 13.66 |
+| `top_k_frequent` | medium | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | +0.0% (+0.0%..+0.0%) | No | No | `target_reached` | 1,206 | $0.00024 | 18.89 |
+| `tunisian_phone` | medium | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | +0.0% (+0.0%..+0.0%) | No | No | `target_reached` | 2,045 | $0.00041 | 57.68 |
+| `date_difference` | easy-medium | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | +0.0% (+0.0%..+0.0%) | No | No | `target_reached` | 1,314 | $0.00026 | 32.46 |
 
 No improvement on tasks the base model already solves: `interval_merge`, `balanced_brackets`, `parse_csv_line`, `roman_numerals`, `flatten_nested_list`, `top_k_frequent`, `tunisian_phone`, `date_difference`.
-Tasks with zero or negative holdout pass-rate change (Prompalex did not help): `interval_merge`, `balanced_brackets`, `parse_csv_line`, `roman_numerals`, `flatten_nested_list`, `top_k_frequent`, `tunisian_phone`, `date_difference`.
-
-### Hard Set (eval/code_tasks_hard.json) Aggregate Summary (6 Tasks)
-
-| Metric | Baseline | Prompalex Optimized | Delta |
-| --- | ---: | ---: | ---: |
-| Mean Train Pass Rate | 97.8% | 100.0% | +2.2% |
-| Mean Holdout Pass Rate | 88.9% | 94.4% | +5.5% |
-| Mean Train Composite Score | 98.44 | 100.00 | +1.56 |
-| Mean Holdout Composite Score | 90.56 | 96.11 | +5.55 |
-| Stopped Early (Breaker / Unreliable) | — | 0/6 | — |
-| Overfitting Warnings | — | 0/6 | — |
-| Total Tokens | — | 37,756 | — |
-| Total Wall Time (s) | — | 1304.13s | — |
-
-### Hard Set (eval/code_tasks_hard.json) Per-Task Results (3 Runs Each)
-
-| Task | Difficulty | Base Train Pass (Spread) | Best Train Pass (Spread) | Base Holdout Pass (Spread) | Best Holdout Pass (Spread) | Holdout Pass Delta | Overfit | Stopped Early | Stop Reason | Tokens | Time (s) |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | :---: | :---: | --- | ---: | ---: |
-| `lru_cache` | hard | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | +0.0% | No | No | `target_reached` | 3,117 | 77.97 |
-| `expr_evaluator` | hard | 86.7% (60–100%) | 100.0% (100–100%) | 33.3% (0–100%) | 66.7% (0–100%) | +33.3% | No | No | `target_reached` | 22,628 | 746.97 |
-| `longest_palindrome` | medium-hard | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | +0.0% | No | No | `target_reached` | 2,309 | 127.83 |
-| `topo_sort_cycle` | hard | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | +0.0% | No | No | `target_reached` | 3,057 | 106.31 |
-| `wrap_text_greedy` | medium | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | +0.0% | No | No | `target_reached` | 3,386 | 115.70 |
-| `compare_versions` | medium | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | 100.0% (100–100%) | +0.0% | No | No | `target_reached` | 3,259 | 129.35 |
-
-No improvement on tasks the base model already solves: `lru_cache`, `longest_palindrome`, `topo_sort_cycle`, `wrap_text_greedy`, `compare_versions`.
-Tasks with zero or negative holdout pass-rate change (Prompalex did not help): `lru_cache`, `longest_palindrome`, `topo_sort_cycle`, `wrap_text_greedy`, `compare_versions`.
-
-Honest finding: on the hard set, Prompalex achieved a +5.5% mean holdout pass-rate gain (+5.55 composite score).
-
-Models: executor=`qwen/qwen3.8-27b`, architect=`openai/gpt-oss-120b`.
+Tasks where Prompalex did not help (zero or negative holdout delta): `interval_merge`, `balanced_brackets`, `parse_csv_line`, `roman_numerals`, `flatten_nested_list`, `top_k_frequent`, `tunisian_phone`, `date_difference`.
 
 ## Reproducibility
 
-- **Run date**: `2026-12-06 10:49 UTC`
-- **Model IDs**: executor=`qwen/qwen3.8-27b`, architect=`openai/gpt-oss-120b` (hand-authored specs/cases + reference solutions)
-- **Temperatures & budgets**: `code_executor_temperature=0.2` (`3` runs per prompt), `architect_temperature=0.2`, `code_executor_max_tokens=950`, `sandbox=subprocess` (`python -I`, `5.0s` timeout), `code_benchmark_circuit_breaker_seconds=900.0`
-- **Seeds**: Not supported/fixed by Groq on these endpoints; `3` runs per prompt capture min–max pass-rate spread.
+- **Run date**: `2026-12-06 11:17 UTC`
+- **Model IDs**: executor=`qwen/qwen3.8-27b`, architect=`openai/gpt-oss-120b` (hand-written specs/cases + reference solutions)
+- **Temperatures & budgets**: `code_executor_temperature=0.2` (`3` runs/prompt), `architect_temperature=0.2`, `code_executor_max_tokens=950`, `sandbox=subprocess` (`python -I`, `5.0s` timeout), `code_benchmark_circuit_breaker_seconds=900`.
+- **Seeds**: Groq does not expose fixed seeds on these endpoints; `3` runs/prompt record min–max spread.
+- **Cost proxy**: `total_tokens * $0.20 / 1,000,000` USD (rough comparative estimate only).
 
 ### How to Reproduce
 

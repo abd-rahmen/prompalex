@@ -1,4 +1,4 @@
-"""Benchmark Code Mode on eval/code_tasks.json (standard) and eval/code_tasks_hard.json (hard)."""
+"""Benchmark Code Mode on eval/code_tasks.json and eval/code_tasks_hard.json."""
 
 from __future__ import annotations
 
@@ -13,21 +13,34 @@ from typing import Literal
 
 from src.code_pipeline import CodePrompalexPipeline
 from src.code_sandbox import SandboxUnavailableError
-from src.config import ROOT_DIR, AppConfig, load_config
+from src.config import AppConfig, load_config
 from src.llm import LLMClientError, MultiProviderLLMClient
 from src.presets import load_code_tasks
 from src.schemas import CodeAnalysisResult, CodeSpec, CodeTestCase, TraceEvent
 
 CODE_BENCH_START = "<!-- BENCHMARK_CODE_START -->"
 CODE_BENCH_END = "<!-- BENCHMARK_CODE_END -->"
+COST_PROXY_PER_1M_TOKENS_USD = 0.20
+HARD_CALIBRATION_THRESHOLD = 0.70
 
 
 def _fmt_spread(lo: float, hi: float) -> str:
     return f"{lo * 100:.0f}–{hi * 100:.0f}%"
 
 
+def _fmt_signed_pct_spread(deltas: list[float]) -> str:
+    lo = min(deltas) * 100.0
+    hi = max(deltas) * 100.0
+    return f"{lo:+.1f}%..{hi:+.1f}%"
+
+
+def _cost_proxy(tokens: int) -> float:
+    return round(tokens * COST_PROXY_PER_1M_TOKENS_USD / 1_000_000.0, 5)
+
+
 def _task_fingerprint(task: dict, config: AppConfig, use_docker: bool) -> str:
     payload = {
+        "schema_version": 2,
         "models": config.model_signature(),
         "max_tokens": config.code_executor_max_tokens,
         "temp": config.code_executor_temperature,
@@ -63,11 +76,14 @@ def _save_progress(config: AppConfig, progress: dict[str, dict[str, object]]) ->
     tmp.replace(path)
 
 
-def _build_set_section(
+def _build_single_report(
     *,
     title: str,
     rows: list[dict[str, object]],
-) -> tuple[list[str], float, float]:
+    config: AppConfig,
+    used_docker: bool,
+    apply_calibration: bool = False,
+) -> str:
     n = len(rows)
     mean_base_train_pass = round(sum(float(r["base_train_pass"]) for r in rows) / n * 100.0, 2)
     mean_best_train_pass = round(sum(float(r["best_train_pass"]) for r in rows) / n * 100.0, 2)
@@ -80,8 +96,13 @@ def _build_set_section(
     mean_best_hold_score = round(sum(float(r["best_hold_score"]) for r in rows) / n, 2)
 
     hold_pass_delta_mean = round(mean_best_hold_pass - mean_base_hold_pass, 2)
+    paired_task_deltas = [float(r["hold_pass_delta"]) for r in rows]
+    paired_mean_diff = round(sum(paired_task_deltas) / n * 100.0, 2)
+    paired_spread = _fmt_signed_pct_spread(paired_task_deltas)
+
     total_tokens = sum(int(r["tokens"]) for r in rows)
     total_time = round(sum(float(r["wall_s"]) for r in rows), 2)
+    total_cost_usd = _cost_proxy(total_tokens)
     overfit_count = sum(1 for r in rows if bool(r["overfit"]))
     early_stop_count = sum(1 for r in rows if bool(r["stopped_early"]))
 
@@ -92,8 +113,17 @@ def _build_set_section(
     ]
     did_not_help = [str(r["id"]) for r in rows if float(r["hold_pass_delta"]) <= 0.0]
 
+    run_date = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
     lines = [
-        f"### {title} Aggregate Summary ({n} Tasks)",
+        f"# {title}",
+        "",
+        f"_Generated on {run_date} from real runs "
+        f"(3 runs/prompt at temp={config.code_executor_temperature}; "
+        f"max_tokens={config.code_executor_max_tokens}; "
+        f"sandbox={'docker' if used_docker else 'subprocess'}; "
+        f"benchmark circuit breaker={config.code_benchmark_circuit_breaker_seconds:.0f}s)._",
+        "",
+        f"### Aggregate Summary ({n} Tasks)",
         "",
         "| Metric | Baseline | Prompalex Optimized | Delta |",
         "| --- | ---: | ---: | ---: |",
@@ -101,26 +131,67 @@ def _build_set_section(
         f"| Mean Holdout Pass Rate | {mean_base_hold_pass:.1f}% | {mean_best_hold_pass:.1f}% | {hold_pass_delta_mean:+.1f}% |",
         f"| Mean Train Composite Score | {mean_base_train_score:.2f} | {mean_best_train_score:.2f} | {mean_best_train_score - mean_base_train_score:+.2f} |",
         f"| Mean Holdout Composite Score | {mean_base_hold_score:.2f} | {mean_best_hold_score:.2f} | {mean_best_hold_score - mean_base_hold_score:+.2f} |",
-        f"| Stopped Early (Breaker / Unreliable) | — | {early_stop_count}/{n} | — |",
+        f"| Paired Holdout Diff (Mean / Spread) | — | {paired_mean_diff:+.1f}% ({paired_spread}) | Descriptive only |",
+        f"| Stopped Early (Circuit Breaker / Unreliable) | — | {early_stop_count}/{n} | — |",
         f"| Overfitting Warnings | — | {overfit_count}/{n} | — |",
         f"| Total Tokens | — | {total_tokens:,} | — |",
         f"| Total Wall Time (s) | — | {total_time:.2f}s | — |",
+        f"| Cost Proxy (USD @ $0.20/1M tok) | — | ${total_cost_usd:.5f} | — |",
         "",
-        f"### {title} Per-Task Results (3 Runs Each)",
-        "",
-        "| Task | Difficulty | Base Train Pass (Spread) | Best Train Pass (Spread) | Base Holdout Pass (Spread) | Best Holdout Pass (Spread) | Holdout Pass Delta | Overfit | Stopped Early | Stop Reason | Tokens | Time (s) |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | :---: | :---: | --- | ---: | ---: |",
     ]
+
+    if apply_calibration:
+        hard_rows = [r for r in rows if str(r.get("calibration")) == "hard"]
+        ceil_rows = [r for r in rows if str(r.get("calibration")) == "ceiling"]
+        lines.extend(
+            [
+                f"### Pre-Registered Calibration Split (< {HARD_CALIBRATION_THRESHOLD * 100:.0f}% Baseline Train = Hard)",
+                "",
+                f"- **Calibrated Hard Tasks ({len(hard_rows)}/{n})**: "
+                + (
+                    ", ".join(f"`{r['id']}`" for r in hard_rows)
+                    if hard_rows
+                    else "none (0 tasks below 70% baseline train pass rate)"
+                ),
+                f"- **Ceiling Tasks Excluded From Hard Improvement Claim ({len(ceil_rows)}/{n})**: "
+                + (", ".join(f"`{r['id']}`" for r in ceil_rows) if ceil_rows else "none"),
+            ]
+        )
+        if hard_rows:
+            hn = len(hard_rows)
+            h_base = round(sum(float(r["base_hold_pass"]) for r in hard_rows) / hn * 100.0, 2)
+            h_best = round(sum(float(r["best_hold_pass"]) for r in hard_rows) / hn * 100.0, 2)
+            h_deltas = [float(r["hold_pass_delta"]) for r in hard_rows]
+            lines.append(
+                f"- **Calibrated Hard Subset Holdout Pass Rate**: {h_base:.1f}% -> {h_best:.1f}% "
+                f"(paired mean {sum(h_deltas) / hn * 100.0:+.1f}%, "
+                f"spread {_fmt_signed_pct_spread(h_deltas)}; descriptive only, sample size n={hn})."
+            )
+        lines.append("")
+
+    cal_col = " Calibration |" if apply_calibration else ""
+    cal_sep = " --- |" if apply_calibration else ""
+    lines.extend(
+        [
+            "### Per-Task Results (3 Runs Each)",
+            "",
+            f"| Task | Difficulty |{cal_col} Base Train Pass (Spread) | Best Train Pass (Spread) | Base Holdout Pass (Spread) | Best Holdout Pass (Spread) | Paired Holdout Diff (Run Spread) | Overfit | Stopped Early | Stop Reason | Tokens | Cost Proxy | Time (s) |",
+            f"| --- | --- |{cal_sep} ---: | ---: | ---: | ---: | ---: | :---: | :---: | --- | ---: | ---: | ---: |",
+        ]
+    )
     for r in rows:
         early_label = f"Yes ({r['stop_reason']})" if r["stopped_early"] else "No"
+        cal_cell = f" {r['calibration']} |" if apply_calibration else ""
         lines.append(
-            f"| `{r['id']}` | {r['difficulty']} | "
+            f"| `{r['id']}` | {r['difficulty']} |{cal_cell} "
             f"{float(r['base_train_pass']) * 100:.1f}% ({r['base_train_spread']}) | "
             f"{float(r['best_train_pass']) * 100:.1f}% ({r['best_train_spread']}) | "
             f"{float(r['base_hold_pass']) * 100:.1f}% ({r['base_hold_spread']}) | "
             f"{float(r['best_hold_pass']) * 100:.1f}% ({r['best_hold_spread']}) | "
-            f"{float(r['hold_pass_delta']) * 100:+.1f}% | {'Yes' if r['overfit'] else 'No'} | "
-            f"{early_label} | `{r['stop_reason']}` | {r['tokens']:,} | {r['wall_s']:.2f} |"
+            f"{float(r['hold_pass_delta']) * 100:+.1f}% ({r['paired_run_spread']}) | "
+            f"{'Yes' if r['overfit'] else 'No'} | "
+            f"{early_label} | `{r['stop_reason']}` | {r['tokens']:,} | "
+            f"${float(r['cost_proxy_usd']):.5f} | {r['wall_s']:.2f} |"
         )
     lines.append("")
     if already_solved:
@@ -131,79 +202,23 @@ def _build_set_section(
         )
     if did_not_help:
         lines.append(
-            "Tasks with zero or negative holdout pass-rate change (Prompalex did not help): "
+            "Tasks where Prompalex did not help (zero or negative holdout delta): "
             + ", ".join(f"`{t}`" for t in did_not_help)
             + "."
         )
-    else:
-        lines.append("All tasks in this set achieved positive holdout pass-rate gain.")
-    lines.append("")
-    return lines, hold_pass_delta_mean, round(mean_best_hold_score - mean_base_hold_score, 2)
-
-
-def _build_code_report(
-    *,
-    standard_rows: list[dict[str, object]],
-    hard_rows: list[dict[str, object]],
-    config: AppConfig,
-    used_docker: bool,
-) -> str:
-    lines = [
-        f"_Generated on {datetime.now(UTC).strftime('%Y-%m-%d %H:%M UTC')} from real runs "
-        f"(3 runs/prompt at temp=0.2; max_tokens={config.code_executor_max_tokens}; "
-        f"sandbox={'docker' if used_docker else 'subprocess'}; "
-        f"benchmark circuit breaker={config.code_benchmark_circuit_breaker_seconds:.0f}s)._",
-        "",
-    ]
-
-    std_hold_delta = 0.0
-    hard_hold_delta = 0.0
-
-    if standard_rows:
-        std_lines, std_hold_delta, _ = _build_set_section(
-            title="Standard Set (eval/code_tasks.json)",
-            rows=standard_rows,
-        )
-        lines.extend(std_lines)
-
-    if hard_rows:
-        hard_lines, hard_hold_delta, hard_score_delta = _build_set_section(
-            title="Hard Set (eval/code_tasks_hard.json)",
-            rows=hard_rows,
-        )
-        lines.extend(hard_lines)
-        if hard_hold_delta > 0.0:
-            lines.append(
-                f"Honest finding: on the hard set, Prompalex achieved a {hard_hold_delta:+.1f}% "
-                f"mean holdout pass-rate gain ({hard_score_delta:+.2f} composite score)."
-            )
-        else:
-            lines.append(
-                f"Honest finding: on the hard set, mean holdout pass-rate delta was {hard_hold_delta:+.1f}% "
-                f"({hard_score_delta:+.2f} composite score); Prompalex did not outperform the baseline here."
-            )
-        lines.append("")
-
-    if standard_rows and not hard_rows and std_hold_delta <= 0.0:
-        lines.append(
-            f"Honest finding: standard-set mean holdout pass-rate delta was {std_hold_delta:+.1f}%."
-        )
-        lines.append("")
-
-    lines.append(
-        f"Models: executor=`{config.executor_model}`, architect=`{config.architect_model}`."
-    )
     lines.extend(
         [
             "",
             "## Reproducibility",
             "",
-            f"- **Run parameters**: `executor_temperature={config.code_executor_temperature}`, "
-            f"`architect_temperature={config.architect_temperature}`, `runs_per_prompt={config.code_runs_per_prompt}`, "
-            f"`max_tokens={config.code_executor_max_tokens}`, `sandbox={'docker' if used_docker else 'subprocess'}` "
-            f"(`python -I`, `{config.code_sandbox_timeout_seconds}s` timeout), "
-            f"`benchmark_circuit_breaker={config.code_benchmark_circuit_breaker_seconds:.0f}s`.",
-            "- **Seeds**: Groq does not expose fixed seeds for these endpoints; 3 repeated runs capture min–max pass-rate spread.",
+            f"- **Run date**: `{run_date}`",
+            f"- **Model IDs**: executor=`{config.executor_model}`, architect=`{config.architect_model}` (hand-written specs/cases + reference solutions)",
+            f"- **Temperatures & budgets**: `code_executor_temperature={config.code_executor_temperature}` (`3` runs/prompt), "
+            f"`architect_temperature={config.architect_temperature}`, `code_executor_max_tokens={config.code_executor_max_tokens}`, "
+            f"`sandbox={'docker' if used_docker else 'subprocess'}` (`python -I`, `{config.code_sandbox_timeout_seconds}s` timeout), "
+            f"`code_benchmark_circuit_breaker_seconds={config.code_benchmark_circuit_breaker_seconds:.0f}`.",
+            "- **Seeds**: Groq does not expose fixed seeds on these endpoints; `3` runs/prompt record min–max spread.",
+            f"- **Cost proxy**: `total_tokens * ${COST_PROXY_PER_1M_TOKENS_USD:.2f} / 1,000,000` USD (rough comparative estimate only).",
             "",
             "### How to Reproduce",
             "",
@@ -295,11 +310,36 @@ async def _run_task_list(
         )
         best_train_eval = best_iter.evaluation
 
+        # Paired difference across corresponding holdout cases averaged per run
+        case_diffs: list[float] = []
+        base_case_map: dict[str, list[float]] = {}
+        best_case_map: dict[str, list[float]] = {}
+        for run in hr.baseline_eval.runs:
+            for cr in run.case_results:
+                base_case_map.setdefault(cr.case_id, []).append(1.0 if cr.passed else 0.0)
+        for run in hr.best_eval.runs:
+            for cr in run.case_results:
+                best_case_map.setdefault(cr.case_id, []).append(1.0 if cr.passed else 0.0)
+        for cid, bvals in base_case_map.items():
+            ovals = best_case_map.get(cid, [])
+            if bvals and ovals:
+                case_diffs.append((sum(ovals) / len(ovals)) - (sum(bvals) / len(bvals)))
+
+        run_diffs = [
+            best_r.pass_rate - base_r.pass_rate
+            for base_r, best_r in zip(hr.baseline_eval.runs, hr.best_eval.runs, strict=True)
+        ]
+        paired_run_spread = _fmt_signed_pct_spread(run_diffs or [0.0])
+
         hold_pass_delta = round(hr.best_holdout_pass_rate - hr.baseline_holdout_pass_rate, 4)
         stopped_early = res.stop_reason in {"circuit_breaker", "tests_not_reliable"}
+        calibration = (
+            "hard" if base_train_eval.mean_pass_rate < HARD_CALIBRATION_THRESHOLD else "ceiling"
+        )
         row = {
             "id": task["id"],
             "difficulty": task["difficulty"],
+            "calibration": calibration,
             "base_train_pass": base_train_eval.mean_pass_rate,
             "best_train_pass": best_train_eval.mean_pass_rate,
             "base_train_spread": _fmt_spread(
@@ -313,6 +353,8 @@ async def _run_task_list(
             "base_hold_spread": _fmt_spread(*hr.baseline_pass_spread),
             "best_hold_spread": _fmt_spread(*hr.best_pass_spread),
             "hold_pass_delta": hold_pass_delta,
+            "paired_case_spread": _fmt_signed_pct_spread(case_diffs or [0.0]),
+            "paired_run_spread": paired_run_spread,
             "base_train_score": res.baseline_train_score,
             "best_train_score": res.best_train_score,
             "base_hold_score": hr.baseline_holdout_score,
@@ -320,6 +362,7 @@ async def _run_task_list(
             "overfit": hr.overfitting_warning,
             "stopped_early": stopped_early,
             "tokens": res.total_tokens,
+            "cost_proxy_usd": _cost_proxy(res.total_tokens),
             "wall_s": res.wall_time_s,
             "stop_reason": res.stop_reason,
         }
@@ -329,7 +372,7 @@ async def _run_task_list(
         print(
             f"  -> train pass {base_train_eval.mean_pass_rate * 100:.1f}% -> {best_train_eval.mean_pass_rate * 100:.1f}% | "
             f"holdout pass {hr.baseline_holdout_pass_rate * 100:.1f}% -> {hr.best_holdout_pass_rate * 100:.1f}% "
-            f"(stop={res.stop_reason}, early={stopped_early}, time={res.wall_time_s:.2f}s)"
+            f"(stop={res.stop_reason}, early={stopped_early}, cal={calibration}, time={res.wall_time_s:.2f}s)"
         )
         if idx < len(tasks):
             await asyncio.sleep(15.0)
@@ -347,11 +390,10 @@ async def _run_code_benchmark(
     pipeline = CodePrompalexPipeline(llm, config)
     progress = _load_progress(config) if resume else {}
 
-    standard_rows: list[dict[str, object]] = []
-    hard_rows: list[dict[str, object]] = []
+    config.results_dir.mkdir(parents=True, exist_ok=True)
 
     if dataset in {"standard", "both"}:
-        standard_rows = await _run_task_list(
+        std_rows = await _run_task_list(
             load_code_tasks(dataset="standard"),
             "Standard",
             pipeline,
@@ -360,6 +402,16 @@ async def _run_code_benchmark(
             resume=resume,
             progress=progress,
         )
+        std_md = _build_single_report(
+            title="Prompalex Code Mode Standard Benchmark (eval/code_tasks.json)",
+            rows=std_rows,
+            config=config,
+            used_docker=use_docker,
+            apply_calibration=False,
+        )
+        std_path = config.results_dir / "benchmark_code.md"
+        std_path.write_text(f"{std_md}\n", encoding="utf-8")
+        print(f"Wrote {std_path}.")
         if dataset == "both":
             await asyncio.sleep(15.0)
 
@@ -373,35 +425,22 @@ async def _run_code_benchmark(
             resume=resume,
             progress=progress,
         )
+        hard_md = _build_single_report(
+            title="Prompalex Code Mode Hard Benchmark (eval/code_tasks_hard.json)",
+            rows=hard_rows,
+            config=config,
+            used_docker=use_docker,
+            apply_calibration=True,
+        )
+        hard_path = config.results_dir / "benchmark_code_hard.md"
+        hard_path.write_text(f"{hard_md}\n", encoding="utf-8")
+        print(f"Wrote {hard_path}.")
 
-    section_md = _build_code_report(
-        standard_rows=standard_rows,
-        hard_rows=hard_rows,
-        config=config,
-        used_docker=use_docker,
-    )
-    out_path = config.results_dir / "benchmark_code.md"
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(
-        f"# Prompalex Code Mode Benchmark Results\n\n{section_md}\n", encoding="utf-8"
-    )
-    _update_readme_code_section(ROOT_DIR / "README.md", section_md)
-    main_res_path = config.results_dir / "benchmark.md"
-    readme_file = ROOT_DIR / "README.md"
-    if (
-        main_res_path.exists()
-        and readme_file.exists()
-        and "<!-- BENCHMARK_SUMMARY_START -->" in readme_file.read_text(encoding="utf-8")
-    ):
-        from eval.sync_readme import sync_readme
-
-        sync_readme(readme_file, config.results_dir)
-    print(f"Wrote {out_path} and updated README.md.")
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entry point for the Code Mode two-set benchmark."""
+    """CLI entry point for the Code Mode standard and hard benchmarks."""
     parser = argparse.ArgumentParser(
         description="Benchmark Code Mode across standard and hard Python task sets."
     )
