@@ -104,3 +104,25 @@ async def test_load_cached_run_works_with_network_disabled(tmp_path, monkeypatch
     load_btn.click().run(timeout=15)
     assert not at.exception
     assert any("Final Optimized Prompt" in s.value for s in at.subheader)
+
+
+def test_sync_readme_renders_code_tables_and_pending_text_placeholder(tmp_path):
+    """eval.sync_readme emits pending Text placeholder when benchmark_text.md is absent."""
+    from eval.sync_readme import SUMMARY_END, SUMMARY_START, sync_readme
+    from src.config import ROOT_DIR
+
+    res_dir = tmp_path / "results"
+    res_dir.mkdir()
+    for name in ("benchmark_code.md", "benchmark_code_hard.md", "benchmark.md"):
+        src = ROOT_DIR / "results" / name
+        if src.exists():
+            (res_dir / name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+
+    readme = tmp_path / "README.md"
+    readme.write_text(f"# Test\n\n{SUMMARY_START}\nold\n{SUMMARY_END}\n", encoding="utf-8")
+    sync_readme(readme_path=readme, results_dir=res_dir)
+    out = readme.read_text(encoding="utf-8")
+    assert "Pending quota reset" in out
+    assert "Code Standard (8 tasks, 3 runs)" in out
+    assert "Code Hard (8 tasks, 3 runs)" in out
+    assert "expr_evaluator" in out

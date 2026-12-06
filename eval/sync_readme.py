@@ -37,107 +37,164 @@ def _parse_markdown_tables(markdown: str) -> dict[str, list[dict[str, str]]]:
     return sections
 
 
+def _find_table(
+    tables: dict[str, list[dict[str, str]]], prefix: str
+) -> list[dict[str, str]] | None:
+    for heading, rows in tables.items():
+        if heading.startswith(prefix):
+            return rows
+    return None
+
+
+def _by_metric(rows: list[dict[str, str]], key: str = "Metric") -> dict[str, dict[str, str]]:
+    return {r[key]: r for r in rows}
+
+
+def _extract_bullet_line(markdown: str, prefix: str) -> str | None:
+    for line in markdown.splitlines():
+        if line.strip().startswith(prefix):
+            return line.strip()
+    return None
+
+
 def build_readme_results_block(results_dir: Path | None = None) -> str:
     """Build compact summary and non-improving/spread tables from results/benchmark*.md."""
     base_dir = results_dir or (ROOT_DIR / "results")
-    main_md = (base_dir / "benchmark.md").read_text(encoding="utf-8")
-    code_md = (base_dir / "benchmark_code.md").read_text(encoding="utf-8")
-
-    main_tables = _parse_markdown_tables(main_md)
-    code_tables = _parse_markdown_tables(code_md)
-
-    def _by_metric(rows: list[dict[str, str]], key: str = "Metric") -> dict[str, dict[str, str]]:
-        return {r[key]: r for r in rows}
-
-    text_agg = _by_metric(
-        main_tables["Text Mode Aggregate Summary (10 Prompts, including 3 Arabic)"]
-    )
-    media_agg = _by_metric(main_tables["Media Mode Tier 1 Summary (5 Image + 3 Video Prompts)"])
-    code_std_agg = _by_metric(
-        code_tables["Standard Set (eval/code_tasks.json) Aggregate Summary (8 Tasks)"]
-    )
-    code_hard_agg = _by_metric(
-        code_tables["Hard Set (eval/code_tasks_hard.json) Aggregate Summary (6 Tasks)"]
-    )
+    code_std_path = base_dir / "benchmark_code.md"
+    code_hard_path = base_dir / "benchmark_code_hard.md"
+    text_path = base_dir / "benchmark_text.md"
+    media_path = base_dir / "benchmark.md"
 
     lines = [
         "| Mode / Benchmark Set | Primary Metric | Baseline | Optimized | Delta | Tokens | Time | Source |",
         "| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |",
-        (
-            f"| Text Mode (10 prompts) | Holdout Score (0–100) | "
-            f"{text_agg['Mean Holdout Score']['Baseline']} | "
-            f"{text_agg['Mean Holdout Score']['Prompalex Optimized']} | "
-            f"{text_agg['Mean Holdout Score']['Delta']} | "
-            f"{text_agg['Total Tokens']['Prompalex Optimized']} | "
-            f"{text_agg['Total Wall Time (s)']['Prompalex Optimized']} | "
-            f"[benchmark.md](results/benchmark.md) |"
-        ),
-        (
-            f"| Media Tier 1 (5 Img + 3 Vid) | Prompt Quality Score | "
-            f"{media_agg['Mean Tier 1 Prompt Score (All Media)']['Raw Idea (Before)']} | "
-            f"{media_agg['Mean Tier 1 Prompt Score (All Media)']['Optimized Prompt (After)']} | "
-            f"{media_agg['Mean Tier 1 Prompt Score (All Media)']['Delta']} | "
-            f"{media_agg['Media Total Tokens']['Optimized Prompt (After)']} | "
-            f"{media_agg['Media Total Wall Time (s)']['Optimized Prompt (After)']} | "
-            f"[benchmark.md](results/benchmark.md) |"
-        ),
-        (
-            f"| Code Standard (8 tasks, 3 runs) | Holdout Pass Rate | "
-            f"{code_std_agg['Mean Holdout Pass Rate']['Baseline']} | "
-            f"{code_std_agg['Mean Holdout Pass Rate']['Prompalex Optimized']} | "
-            f"{code_std_agg['Mean Holdout Pass Rate']['Delta']} | "
-            f"{code_std_agg['Total Tokens']['Prompalex Optimized']} | "
-            f"{code_std_agg['Total Wall Time (s)']['Prompalex Optimized']} | "
-            f"[benchmark_code.md](results/benchmark_code.md) |"
-        ),
-        (
-            f"| Code Hard (6 tasks, 3 runs) | Holdout Pass Rate | "
-            f"{code_hard_agg['Mean Holdout Pass Rate']['Baseline']} | "
-            f"{code_hard_agg['Mean Holdout Pass Rate']['Prompalex Optimized']} | "
-            f"{code_hard_agg['Mean Holdout Pass Rate']['Delta']} | "
-            f"{code_hard_agg['Total Tokens']['Prompalex Optimized']} | "
-            f"{code_hard_agg['Total Wall Time (s)']['Prompalex Optimized']} | "
-            f"[benchmark_code.md](results/benchmark_code.md) |"
-        ),
-        "",
-        "#### Notable Cases (Zero/Negative Gain & Multi-Run Spread)",
-        "",
-        "| Case / Group | Dataset | Baseline (Spread) | Optimized (Spread) | Gain | Outcome |",
-        "| --- | --- | ---: | ---: | ---: | --- |",
     ]
 
-    for row in main_tables["Text Mode Per-Prompt Results"]:
-        gain_val = float(row["Holdout Gain"])
-        if gain_val <= 0.0:
+    text_tables: dict[str, list[dict[str, str]]] = {}
+    if text_path.exists():
+        text_tables = _parse_markdown_tables(text_path.read_text(encoding="utf-8"))
+        text_rows = _find_table(text_tables, "Full Text Set Aggregate Summary")
+        if text_rows:
+            text_agg = _by_metric(text_rows)
             lines.append(
-                f"| {row['ID']} | Text | {row['Base Holdout']} | {row['Best Holdout']} | "
-                f"{row['Holdout Gain']} | Overfit: {row['Overfit']} ({row['Stop Reason']}) |"
+                f"| Text Mode (20 prompts, 3 runs) | Holdout Score (0–100) | "
+                f"{text_agg['Mean Holdout Score']['Baseline']} | "
+                f"{text_agg['Mean Holdout Score']['Prompalex Optimized']} | "
+                f"{text_agg['Mean Holdout Score']['Delta']} | "
+                f"{text_agg['Total Tokens']['Prompalex Optimized']} | "
+                f"{text_agg['Total Wall Time (s)']['Prompalex Optimized']} | "
+                f"[benchmark_text.md](results/benchmark_text.md) |"
             )
-
-    std_rows = code_tables["Standard Set (eval/code_tasks.json) Per-Task Results (3 Runs Each)"]
-    if all(r["Holdout Pass Delta"] == "+0.0%" for r in std_rows):
+    else:
         lines.append(
-            f"| All {len(std_rows)}/8 tasks | Code Std | 100.0% (100–100%) | 100.0% (100–100%) | "
-            "+0.0% | No improvement (already at 100% ceiling) |"
+            "| Text Mode (20 prompts, 3 runs) | Holdout Score (0–100) | Pending | Pending | Pending | Pending | Pending | Pending quota reset |"
         )
 
-    for row in code_tables["Hard Set (eval/code_tasks_hard.json) Per-Task Results (3 Runs Each)"]:
-        if row["Holdout Pass Delta"] != "+0.0%":
+    if media_path.exists():
+        media_tables = _parse_markdown_tables(media_path.read_text(encoding="utf-8"))
+        media_rows = _find_table(media_tables, "Media Mode Tier 1 Summary")
+        if media_rows:
+            media_agg = _by_metric(media_rows)
             lines.append(
-                f"| {row['Task']} | Code Hard | {row['Base Holdout Pass (Spread)']} | "
-                f"{row['Best Holdout Pass (Spread)']} | {row['Holdout Pass Delta']} | "
-                f"Ratchet rejected Iter 1; kept Iter 2 ({row['Stop Reason']}) |"
+                f"| Media Tier 1 (5 Img + 3 Vid) | Prompt Quality Score | "
+                f"{media_agg['Mean Tier 1 Prompt Score (All Media)']['Raw Idea (Before)']} | "
+                f"{media_agg['Mean Tier 1 Prompt Score (All Media)']['Optimized Prompt (After)']} | "
+                f"{media_agg['Mean Tier 1 Prompt Score (All Media)']['Delta']} | "
+                f"{media_agg['Media Total Tokens']['Optimized Prompt (After)']} | "
+                f"{media_agg['Media Total Wall Time (s)']['Optimized Prompt (After)']} | "
+                f"[benchmark.md](results/benchmark.md) |"
             )
 
-    hard_zero = [
-        r["Task"]
-        for r in code_tables["Hard Set (eval/code_tasks_hard.json) Per-Task Results (3 Runs Each)"]
-        if r["Holdout Pass Delta"] == "+0.0%"
-    ]
+    code_std_tables: dict[str, list[dict[str, str]]] = {}
+    if code_std_path.exists():
+        code_std_tables = _parse_markdown_tables(code_std_path.read_text(encoding="utf-8"))
+        std_agg_rows = _find_table(code_std_tables, "Aggregate Summary")
+        if std_agg_rows:
+            std_agg = _by_metric(std_agg_rows)
+            lines.append(
+                f"| Code Standard (8 tasks, 3 runs) | Holdout Pass Rate | "
+                f"{std_agg['Mean Holdout Pass Rate']['Baseline']} | "
+                f"{std_agg['Mean Holdout Pass Rate']['Prompalex Optimized']} | "
+                f"{std_agg['Mean Holdout Pass Rate']['Delta']} | "
+                f"{std_agg['Total Tokens']['Prompalex Optimized']} | "
+                f"{std_agg['Total Wall Time (s)']['Prompalex Optimized']} | "
+                f"[benchmark_code.md](results/benchmark_code.md) |"
+            )
+
+    code_hard_tables: dict[str, list[dict[str, str]]] = {}
+    calibrated_note: str | None = None
+    if code_hard_path.exists():
+        hard_md = code_hard_path.read_text(encoding="utf-8")
+        code_hard_tables = _parse_markdown_tables(hard_md)
+        hard_agg_rows = _find_table(code_hard_tables, "Aggregate Summary")
+        if hard_agg_rows:
+            hard_agg = _by_metric(hard_agg_rows)
+            lines.append(
+                f"| Code Hard (8 tasks, 3 runs) | Holdout Pass Rate | "
+                f"{hard_agg['Mean Holdout Pass Rate']['Baseline']} | "
+                f"{hard_agg['Mean Holdout Pass Rate']['Prompalex Optimized']} | "
+                f"{hard_agg['Mean Holdout Pass Rate']['Delta']} | "
+                f"{hard_agg['Total Tokens']['Prompalex Optimized']} | "
+                f"{hard_agg['Total Wall Time (s)']['Prompalex Optimized']} | "
+                f"[benchmark_code_hard.md](results/benchmark_code_hard.md) |"
+            )
+        calibrated_note = _extract_bullet_line(
+            hard_md, "- **Calibrated Hard Subset Holdout Pass Rate**:"
+        )
+
+    if calibrated_note:
+        lines.extend(["", calibrated_note])
+
+    lines.extend(
+        [
+            "",
+            "#### Notable Cases (Zero/Negative Gain & Multi-Run Spread)",
+            "",
+            "| Case / Group | Dataset | Baseline (Spread) | Optimized (Spread) | Gain | Outcome |",
+            "| --- | --- | ---: | ---: | ---: | --- |",
+        ]
+    )
+
+    if text_tables:
+        per_prompt = _find_table(text_tables, "Per-Prompt Results") or []
+        for row in per_prompt:
+            diff_head = row["Paired Holdout Diff (Run Spread)"].split()[0]
+            if float(diff_head) <= 0.0:
+                lines.append(
+                    f"| {row['ID']} | Text (20p) | {row['Base Holdout (Spread)']} | "
+                    f"{row['Best Holdout (Spread)']} | {row['Paired Holdout Diff (Run Spread)']} | "
+                    f"Overfit runs: {row['Overfit Runs']} ({row['Stop Reasons']}) |"
+                )
+    else:
+        lines.append(
+            "| Pending (`20` prompts, `3` runs) | Text (20p) | — | — | — | Pending Groq daily quota reset (`python -u -m eval.benchmark --mode text --runs 3 --resume`) |"
+        )
+
+    std_rows = _find_table(code_std_tables, "Per-Task Results") or []
+    if std_rows and all(
+        r["Paired Holdout Diff (Run Spread)"].startswith("+0.0%") for r in std_rows
+    ):
+        lines.append(
+            f"| All {len(std_rows)}/{len(std_rows)} tasks | Code Std | 100.0% (100–100%) | "
+            "100.0% (100–100%) | +0.0% (+0.0%..+0.0%) | No gain (already at 100% baseline ceiling) |"
+        )
+
+    hard_rows = _find_table(code_hard_tables, "Per-Task Results") or []
+    hard_zero: list[str] = []
+    for row in hard_rows:
+        if row.get("Calibration") == "hard":
+            lines.append(
+                f"| {row['Task']} | Code Hard (`<70%` cal.) | {row['Base Holdout Pass (Spread)']} | "
+                f"{row['Best Holdout Pass (Spread)']} | {row['Paired Holdout Diff (Run Spread)']} | "
+                f"Overfit: {row['Overfit']} ({row['Stop Reason']}) |"
+            )
+        elif row["Paired Holdout Diff (Run Spread)"].startswith("+0.0%"):
+            hard_zero.append(row["Task"])
+
     if hard_zero:
         lines.append(
-            f"| {', '.join(hard_zero)} | Code Hard | 100.0% (100–100%) | 100.0% (100–100%) | "
-            "+0.0% | No improvement (already solved at baseline) |"
+            f"| {', '.join(hard_zero)} | Code Hard (ceiling) | 100.0% (100–100%) | "
+            "100.0% (100–100%) | +0.0% (+0.0%..+0.0%) | Excluded ceiling (`>=70%` base train) |"
         )
 
     return "\n".join(lines)
@@ -161,9 +218,7 @@ def sync_readme(readme_path: Path | None = None, results_dir: Path | None = None
 def main() -> int:
     """CLI entry point to regenerate README summary tables from results/benchmark*.md."""
     sync_readme()
-    print(
-        "Updated README.md benchmark summary from results/benchmark.md and results/benchmark_code.md."
-    )
+    print("Updated README.md benchmark summary from results/benchmark*.md.")
     return 0
 
 
