@@ -706,7 +706,7 @@ def render_posthoc_markdown(
                     f"`{len(completed_3)}/{len(prompts)}` full prompts (`3` runs each) and "
                     f"`{len(partial_prompts)}/{len(prompts)}` partial prompt "
                     f"(`postgres_sql_gen`, `2/3` runs) because Gemini judge `gemini-3.5-flash-lite` "
-                    "exhausted its `500` RPD free-tier quota (`429 RESOURCE_EXHAUSTED`, retry in `16h34m4s`). "
+                    "exhausted its `500` RPD free-tier quota (`429 RESOURCE_EXHAUSTED`, latest check `2026-12-07 18:44 UTC`: retry in `13h15m36s`). "
                     "Remaining prompts are pending quota reset; aggregate numbers below cover only the "
                     f"`{len(completed_3)}` fully completed 3-run prompts.",
                     "",
