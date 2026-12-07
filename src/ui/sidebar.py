@@ -6,6 +6,7 @@ from html import escape
 
 import streamlit as st
 
+from src.config import AppConfig
 from src.history import HistoryRunRecord, HistoryStore
 from src.presets import load_ui_presets
 from src.schemas import RunMode
@@ -39,6 +40,7 @@ def _active_run_mode_from_state() -> RunMode:
 def render_sidebar(
     *,
     history_store: HistoryStore,
+    config: AppConfig | None = None,
 ) -> tuple[RunMode, UILang, ThemeChoice, str]:
     """Render left sidebar navigation, language toggle, and last 8 history runs."""
     load_styles()
@@ -146,6 +148,40 @@ def render_sidebar(
             st.session_state.pop("opened_history_run_id", None)
             st.session_state["pending_ui_view"] = "History"
             st.rerun()
+
+        if config is not None and config.public_demo_mode:
+            st.html('<hr class="pp-sidebar-divider" />')
+            exp_label = (
+                "Public demo keys (session only)"
+                if lang == "en"
+                else "مفاتيح العرض العام (للجلسة فقط)"
+            )
+            with st.expander(exp_label, expanded=False):
+                help_copy = (
+                    "Cached examples work without keys. Enter your own keys for live runs "
+                    "(kept in browser session only; never saved, cached, or logged)."
+                    if lang == "en"
+                    else "تعمل الأمثلة المحفوظة بلا مفاتيح. أدخل مفاتيحك للتجربة الحية (تُحفظ للجلسة فقط ولا تُسجَّل)."
+                )
+                st.caption(help_copy)
+                st.text_input(
+                    "Groq API Key",
+                    type="password",
+                    key="public_demo_groq_key",
+                )
+                st.text_input(
+                    "Gemini API Key",
+                    type="password",
+                    key="public_demo_gemini_key",
+                )
+                used = int(st.session_state.get("public_demo_runs_used", 0) or 0)
+                cap = config.public_demo_max_runs_per_session
+                cap_copy = (
+                    f"Live runs this session: {used} / {cap}"
+                    if lang == "en"
+                    else f"الجلسات الحية المستخدمة: {used} / {cap}"
+                )
+                st.caption(cap_copy)
 
     current_input = str(
         st.session_state.get("pending_prompt_input") or st.session_state.get("prompt_input", "")

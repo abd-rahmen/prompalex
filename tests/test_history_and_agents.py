@@ -342,3 +342,68 @@ def test_app_end_to_end_real_history_versions_compare_delete_and_arabic(tmp_path
     at2 = AppTest.from_file(str(app_path)).run(timeout=20)
     next(s for s in at2.segmented_control if s.label == "View").set_value("History").run(timeout=20)
     assert any(SESSION_ONLY_NOTE_EN in i.value for i in at2.info)
+
+
+async def test_public_demo_session_keys_and_run_cap(tmp_path, monkeypatch):
+    """Public demo strips host keys, uses session-only keys, and caps runs per session."""
+    import app
+
+    host_groq = "gsk_" + "HostOwnerKeyShouldStayUnused1234"
+    host_gemini = "AIza" + "HostOwnerGeminiKeyUnused5678"
+    visitor_groq = "gsk_" + "VisitorSessionKeyOnly9999"
+    visitor_gemini = "AIza" + "VisitorSessionGeminiOnly8888"
+
+    cfg_base = replace(
+        make_test_config(tmp_path),
+        groq_api_key=host_groq,
+        gemini_api_key=host_gemini,
+        public_demo_mode=True,
+        public_demo_max_runs_per_session=2,
+    )
+
+    state: dict[str, object] = {}
+    empty_resolved = app.resolve_runtime_config(cfg_base, state)
+    assert empty_resolved.groq_api_key is None
+    assert empty_resolved.gemini_api_key is None
+    assert set(empty_resolved.missing_keys()) == {"GROQ_API_KEY", "GEMINI_API_KEY"}
+
+    state["public_demo_groq_key"] = visitor_groq
+    state["public_demo_gemini_key"] = visitor_gemini
+    visitor_resolved = app.resolve_runtime_config(cfg_base, state)
+    assert visitor_resolved.groq_api_key == visitor_groq
+    assert visitor_resolved.gemini_api_key == visitor_gemini
+
+    # Per-session run cap enforces 2/2 runs cleanly
+    assert app.consume_public_demo_run(cfg_base, state) is True
+    assert app.consume_public_demo_run(cfg_base, state) is True
+    assert app.consume_public_demo_run(cfg_base, state) is False
+    used, remaining = app.public_demo_runs_remaining(cfg_base, state)
+    assert (used, remaining) == (2, 0)
+
+    # Streamlit AppTest: host keys in env are ignored in public demo mode; cached example works offline
+    cfg_cache = make_test_config(tmp_path)
+    presets = __import__("src.presets", fromlist=["load_ui_presets"]).load_ui_presets()
+    await PrompalexPipeline(MockLLMClient(), cfg_cache).run(presets[0]["raw_prompt"])
+
+    monkeypatch.setenv("PROMPALEX_CACHE_DIR", str(cfg_cache.cache_dir))
+    monkeypatch.setenv("PROMPALEX_HISTORY_DIR", str(tmp_path / "hist_demo"))
+    monkeypatch.setenv("PROMPALEX_PUBLIC_DEMO", "true")
+    monkeypatch.setenv("PROMPALEX_PUBLIC_DEMO_MAX_RUNS", "2")
+    monkeypatch.setenv("GROQ_API_KEY", host_groq)
+    monkeypatch.setenv("GEMINI_API_KEY", host_gemini)
+
+    app_path = Path(__file__).resolve().parent.parent / "app.py"
+    at = AppTest.from_file(str(app_path)).run(timeout=20)
+    assert not at.exception
+    assert any(ti.label == "Groq API Key" for ti in at.text_input)
+    assert any(ti.label == "Gemini API Key" for ti in at.text_input)
+
+    # Host env keys must NOT authorize a live run when visitor session inputs are blank
+    at.text_area[0].set_value("Summarize feedback into JSON.").run(timeout=20)
+    next(b for b in at.button if b.label == "Optimize & Verify").click().run(timeout=20)
+    assert any("Public demo disables host keys" in e.value for e in at.error)
+
+    # Cached example still loads cleanly offline without any visitor key
+    next(b for b in at.button if b.label == "Load saved example").click().run(timeout=20)
+    assert not at.exception
+    assert any("Final Optimized Prompt" in s.value for s in at.subheader)

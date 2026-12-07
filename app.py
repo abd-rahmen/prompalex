@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping, MutableMapping
 from pathlib import Path
 import queue
 import threading
@@ -46,7 +47,46 @@ from src.ui.result import (
 from src.ui.sidebar import render_sidebar
 from src.ui.timeline import format_friendly_error, render_timeline_html
 
-__all__ = ["_pick_adversarial_proof", "main"]
+__all__ = [
+    "_pick_adversarial_proof",
+    "consume_public_demo_run",
+    "main",
+    "public_demo_runs_remaining",
+    "resolve_runtime_config",
+]
+
+
+def resolve_runtime_config(config: AppConfig, session_state: Mapping[str, Any]) -> AppConfig:
+    """Return runtime config enforcing session-only visitor keys in public demo mode."""
+    groq_raw = session_state.get("public_demo_groq_key")
+    gemini_raw = session_state.get("public_demo_gemini_key")
+    return config.resolve_session_keys(
+        groq_key=str(groq_raw) if groq_raw is not None else None,
+        gemini_key=str(gemini_raw) if gemini_raw is not None else None,
+    )
+
+
+def public_demo_runs_remaining(
+    config: AppConfig, session_state: Mapping[str, Any]
+) -> tuple[int, int]:
+    """Return (used, remaining) live runs for the current public demo session."""
+    used = max(0, int(session_state.get("public_demo_runs_used", 0) or 0))
+    if not config.public_demo_mode:
+        return used, 10_000
+    remaining = max(0, config.public_demo_max_runs_per_session - used)
+    return used, remaining
+
+
+def consume_public_demo_run(config: AppConfig, session_state: MutableMapping[str, Any]) -> bool:
+    """Reserve one live run slot in session_state when public_demo_mode is active."""
+    if not config.public_demo_mode:
+        return True
+    used, remaining = public_demo_runs_remaining(config, session_state)
+    if remaining <= 0:
+        return False
+    session_state["public_demo_runs_used"] = used + 1
+    return True
+
 
 _FAVICON_PATH = Path(__file__).resolve().parent / "src" / "ui" / "assets" / "favicon-32.png"
 
@@ -255,16 +295,29 @@ def _process_input_actions(
     if actions.run_clicked:
         missing = config.missing_keys()
         if missing:
-            st.error(
-                f"Missing required API key(s) in `.env`: {', '.join(missing)}. "
-                "Add them to `.env` (see `.env.example`) or click `Load saved example`."
-            )
+            if config.public_demo_mode:
+                st.error(
+                    f"Public demo disables host keys ({', '.join(missing)} missing in session). "
+                    "Enter your own keys under `Public demo keys` in the sidebar (session only, never logged) "
+                    "or click `Load saved example`."
+                )
+            else:
+                st.error(
+                    f"Missing required API key(s) in `.env`: {', '.join(missing)}. "
+                    "Add them to `.env` (see `.env.example`) or click `Load saved example`."
+                )
         elif not actions.raw_prompt.strip():
             st.warning("Please enter a prompt before optimizing.")
         elif len(actions.raw_prompt.strip()) > config.max_raw_prompt_chars:
             st.warning(
                 f"Prompt is too long ({len(actions.raw_prompt.strip()):,} chars). "
                 f"Maximum supported length is {config.max_raw_prompt_chars:,} chars."
+            )
+        elif not consume_public_demo_run(config, st.session_state):
+            st.warning(
+                f"Public demo per-session limit reached ({config.public_demo_max_runs_per_session}/"
+                f"{config.public_demo_max_runs_per_session} live runs). "
+                "Click `Load saved example` anytime or start a new browser session."
             )
         else:
             try:
@@ -293,7 +346,17 @@ def _process_input_actions(
     if actions.rerun_bundle_clicked and actions.uploaded_bundle is not None:
         missing = config.missing_keys()
         if missing:
-            st.error(f"Missing required API key(s) in `.env`: {', '.join(missing)}.")
+            if config.public_demo_mode:
+                st.error(
+                    f"Public demo disables host keys ({', '.join(missing)} missing in session). "
+                    "Enter your own keys in the sidebar first."
+                )
+            else:
+                st.error(f"Missing required API key(s) in `.env`: {', '.join(missing)}.")
+        elif not consume_public_demo_run(config, st.session_state):
+            st.warning(
+                f"Public demo per-session limit reached ({config.public_demo_max_runs_per_session} live runs)."
+            )
         else:
             try:
                 raw_bytes = actions.uploaded_bundle.read().decode("utf-8")  # type: ignore[attr-defined]
@@ -310,13 +373,40 @@ def _process_input_actions(
                 st.error(format_friendly_error(exc, lang))
 
 
+def _sync_public_demo_secrets() -> None:
+    """Populate non-secret deployment flags from Streamlit secrets.toml when present."""
+    import os
+
+    candidates = (
+        Path.home() / ".streamlit" / "secrets.toml",
+        Path(__file__).resolve().parent / ".streamlit" / "secrets.toml",
+    )
+    if not any(p.exists() for p in candidates):
+        return
+    try:
+        for flag_key in (
+            "PROMPALEX_PUBLIC_DEMO",
+            "PROMPALEX_PUBLIC_DEMO_MAX_RUNS",
+            "PROMPALEX_REPO_URL",
+        ):
+            if flag_key in st.secrets:
+                os.environ.setdefault(flag_key, str(st.secrets[flag_key]))
+    except Exception:  # noqa: BLE001 - ignore if runtime has no readable secrets store
+        pass
+
+
 def main() -> None:
     """Render wide two-column editorial Prompalex UI with left sidebar and result-first flow."""
-    config = load_config()
+    _sync_public_demo_secrets()
+    base_config = load_config()
+    config = resolve_runtime_config(base_config, st.session_state)
     cache = DiskCache(config)
     history_store = get_history_store(config, st.session_state)
 
-    active_mode, lang, theme_choice, ui_view = render_sidebar(history_store=history_store)
+    active_mode, lang, theme_choice, ui_view = render_sidebar(
+        history_store=history_store,
+        config=config,
+    )
 
     if ui_view == "History":
         render_header(lang=lang, show_subtitle=False, title_key="page_title_history")

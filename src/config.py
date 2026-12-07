@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import os
 from pathlib import Path
 
@@ -211,6 +211,7 @@ class AppConfig:
     history_dir: Path = field(default=ROOT_DIR / "history")
     repo_url: str | None = None
     public_demo_mode: bool = False
+    public_demo_max_runs_per_session: int = 5
 
     @property
     def analysis_cache_dir(self) -> Path:
@@ -249,6 +250,22 @@ class AppConfig:
             "image": self.image_model,
         }
 
+    def resolve_session_keys(
+        self,
+        groq_key: str | None = None,
+        gemini_key: str | None = None,
+    ) -> AppConfig:
+        """Return runtime config scoped safely for session use in public demo mode.
+
+        When public_demo_mode is enabled, host/environment keys are stripped so
+        visitors never trigger owner quota and can only use keys kept in session state.
+        """
+        if not self.public_demo_mode:
+            return self
+        clean_groq = (groq_key or "").strip() or None
+        clean_gemini = (gemini_key or "").strip() or None
+        return replace(self, groq_api_key=clean_groq, gemini_api_key=clean_gemini)
+
     def missing_keys(self) -> list[str]:
         """List required API environment variables missing from config."""
         missing: list[str] = []
@@ -284,6 +301,11 @@ def load_config(env_path: Path | None = None, override_env: bool = False) -> App
     )
     public_demo_raw = (_clean_env("PROMPALEX_PUBLIC_DEMO") or "").lower()
     public_demo_mode = public_demo_raw in {"1", "true", "yes", "on"}
+    demo_cap_raw = _clean_env("PROMPALEX_PUBLIC_DEMO_MAX_RUNS")
+    try:
+        public_demo_max_runs = max(1, int(demo_cap_raw)) if demo_cap_raw else 5
+    except ValueError:
+        public_demo_max_runs = 5
     return AppConfig(
         groq_api_key=_clean_env("GROQ_API_KEY"),
         gemini_api_key=_clean_env("GEMINI_API_KEY") or _clean_env("GOOGLE_API_KEY"),
@@ -300,4 +322,5 @@ def load_config(env_path: Path | None = None, override_env: bool = False) -> App
         history_dir=Path(history_override) if history_override else ROOT_DIR / "history",
         repo_url=repo_url,
         public_demo_mode=public_demo_mode,
+        public_demo_max_runs_per_session=public_demo_max_runs,
     )
