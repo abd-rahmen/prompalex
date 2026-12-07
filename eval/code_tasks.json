@@ -3,7 +3,7 @@
     "id": "interval_merge",
     "title": "Merge Overlapping Intervals",
     "difficulty": "easy-medium",
-    "is_preset": true,
+    "is_preset": false,
     "raw_request": "Write Python function merge_intervals(intervals: list[list[int]]) -> list[list[int]] that merges all overlapping or touching intervals (for example, [1, 4] and [4, 5] merge to [1, 5]) and returns a new list sorted ascending by start without mutating input (empty input returns []).",
     "spec": {
       "function_name": "merge_intervals",
@@ -62,7 +62,7 @@
     "id": "parse_csv_line",
     "title": "Parse CSV Line with Quotes",
     "difficulty": "medium",
-    "is_preset": true,
+    "is_preset": false,
     "raw_request": "Write Python function parse_csv_line(line: str) -> list[str] that strips trailing \\r or \\n and parses one CSV line into string fields: commas inside double-quoted fields are kept literal, doubled quotes \"\" inside quoted fields unescape to \", empty string '' returns [], and trailing commas produce a trailing empty string field (e.g. ',' -> ['', '']).",
     "spec": {
       "function_name": "parse_csv_line",

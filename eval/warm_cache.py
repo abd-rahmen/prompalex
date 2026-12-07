@@ -59,6 +59,7 @@ async def _run_warm_cache(config: AppConfig) -> int:
             preset["raw_prompt"],
             use_analyzer_cache=True,
             save_run_cache=True,
+            circuit_breaker_seconds=config.code_benchmark_circuit_breaker_seconds,
         )
         h_info = (
             f"{c_res.holdout_report.baseline_holdout_score:.1f} -> "

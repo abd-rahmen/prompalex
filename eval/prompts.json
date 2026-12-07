@@ -14,7 +14,7 @@
     "title": "Fast Ticket Triage Classification",
     "category": "classification",
     "language": "en",
-    "is_preset": true,
+    "is_preset": false,
     "raw_prompt": "Classify this customer message into billing, bug, or feature request and reply fast in under 20 words."
   },
   {
@@ -41,7 +41,7 @@
     "title": "Invoice Entities to JSON",
     "category": "extraction",
     "language": "en",
-    "is_preset": false,
+    "is_preset": true,
     "raw_prompt": "Pull all dates, dollar amounts, and company names from this invoice text into json."
   },
   {

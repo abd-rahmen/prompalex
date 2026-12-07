@@ -41,24 +41,25 @@ def load_eval_prompts(
 def load_ui_presets(path: Path | None = None, *, mode: RunMode = "text") -> list[PromptEntry]:
     """Return up to 3 demo preset entries for the requested UI mode."""
     if mode == "code":
-        code_path = ROOT_DIR / "eval" / "code_tasks.json"
-        if not code_path.exists():
-            return []
-        tasks = json.loads(code_path.read_text(encoding="utf-8"))
         presets: list[PromptEntry] = []
-        for task in tasks:
-            if task.get("is_preset"):
-                presets.append(
-                    PromptEntry(
-                        id=task["id"],
-                        title=task["title"],
-                        category=task.get("difficulty", "coding"),
-                        language="en",
-                        is_preset=True,
-                        raw_prompt=task["raw_request"],
-                        mode="code",
+        for fname in ("code_tasks_hard.json", "code_tasks.json"):
+            code_path = ROOT_DIR / "eval" / fname
+            if not code_path.exists():
+                continue
+            tasks = json.loads(code_path.read_text(encoding="utf-8"))
+            for task in tasks:
+                if task.get("is_preset"):
+                    presets.append(
+                        PromptEntry(
+                            id=task["id"],
+                            title=task["title"],
+                            category=task.get("difficulty", "coding"),
+                            language="en",
+                            is_preset=True,
+                            raw_prompt=task["raw_request"],
+                            mode="code",
+                        )
                     )
-                )
         return presets[:3]
 
     return [item for item in load_eval_prompts(path, mode=mode) if item.get("is_preset")][:3]

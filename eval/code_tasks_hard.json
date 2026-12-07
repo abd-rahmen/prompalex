@@ -33,7 +33,7 @@
     "id": "expr_evaluator",
     "title": "Arithmetic Expression Evaluator",
     "difficulty": "hard",
-    "is_preset": false,
+    "is_preset": true,
     "raw_request": "Write Python function def eval_expr(expr: str) -> int: to evaluate a mathematical expression string containing integers, spaces, binary +, -, *, / (integer division truncating toward zero, so -7 / 2 == -3 and 7 / -2 == -3), unary + and - (including before parentheses like -(1 + 2) and after operators like 2 * -3), and nested parentheses (...) with standard operator precedence (*, / before +, -, left-to-right), without using eval() or exec().",
     "spec": {
       "function_name": "eval_expr",
@@ -182,7 +182,7 @@
     "id": "rle_decode",
     "title": "Escaped Run-Length Decoding",
     "difficulty": "hard",
-    "is_preset": false,
+    "is_preset": true,
     "raw_request": "Write Python function def decode_rle(encoded: str) -> str: decoding run-length encoded tokens of the form <count><char> where <count> is one or more ASCII digits (non-negative integer, e.g. '0a' emits '') followed by one literal character; if backslash '\\\\' immediately precedes a character (such as '2\\\\3' or '3\\\\\\\\'), treat that escaped character as literal data rather than a digit/escape; empty input '' returns ''.",
     "spec": {
       "function_name": "decode_rle",
