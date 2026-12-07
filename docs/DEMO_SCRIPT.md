@@ -5,7 +5,7 @@ Run `streamlit run app.py` locally with cached runs populated (`python -m eval.w
 ## 45-Second Screen-Recording Script
 
 1. **0:00 – 0:12 | Text Mode Failure -> Fix Proof (`support_json_extract`)**
-   - **Action**: Start on `Mode: Text`, click `Support Ticket JSON Extraction (EN)`, click **Load cached run**.
+   - **Action**: Start on `Mode: Text`, click `Support Ticket JSON Extraction`, click **Load saved example**.
    - **Narration**: *"Users paste a rough prompt and a fast small model fails strict JSON formatting. Prompalex automatically writes 5 binary rubric checks, 3 train tests, and 3 hidden holdouts, then ratchets improvements without leaking holdouts."*
    - **Show**: `2. Final Optimized Prompt`, `3. Score Progression & Prompt Diff`, and `4. Side-by-Side Adversarial Proof` (baseline `40.0` vs optimized `96.0` holdout).
 
@@ -14,11 +14,11 @@ Run `streamlit run app.py` locally with cached runs populated (`python -m eval.w
    - **Narration**: *"Only the final winning prompt runs once on the hidden holdout set, alongside overfitting checks, independence checks, and tokens per score gain."*
 
 3. **0:23 – 0:34 | Media Mode (`Video` Tier 1)**
-   - **Action**: Switch `Mode: Media` -> `Media Type: Video`, select `Astronaut Tending a Lunar Greenhouse (EN)`, click **Load cached run**.
+   - **Action**: Switch `Mode: Media` -> `Media Type: Video`, select `Astronaut Crystal Cave`, click **Load saved example**.
    - **Narration**: *"In Image and Video modes, Tier 1 verifies prompt structure, contradictions, and a 3-to-5 shot list while stating clearly that video output is not generated or verified."*
 
 4. **0:34 – 0:45 | Code Mode (Python Sandbox + Reference Validation)**
-   - **Action**: Switch `Mode: Code`, select `Merge Overlapping Intervals (EN)`, click **Load cached run**.
+   - **Action**: Switch `Mode: Code`, select `Arithmetic Expression Evaluator`, click **Load saved example**.
    - **Narration**: *"In Code mode, an independent Reference Solver validates generated test data before running candidate Python in an AST-checked sandbox, exporting a portable `.txt` prompt and `.json` verification bundle."*
 
 ## Exact Screenshots to Capture (Save under `docs/assets/`)

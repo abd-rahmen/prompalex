@@ -119,5 +119,5 @@
 ### 25. If you had two more weeks on Prompalex, what are the highest-leverage improvements backed by current evidence?
 - **Answer**:
   1. **External non-Analyzer holdout sets**: Replace single-Analyzer synthetic holdouts with human-curated or cross-model-generated holdout suites so train and holdout failure modes are genuinely independent.
-  2. **Larger non-ceiling benchmarks**: Expand calibrated Code Hard tasks (`< 70%` baseline) beyond `n=2` (`expr_evaluator`, `rle_decode`) and complete full multi-run Text/Arabic comparisons once daily Groq rate quotas clear, reporting confidence intervals instead of tiny-`n` descriptive spreads.
+  2. **Larger non-ceiling benchmarks**: With the 20-prompt Text/Arabic benchmark complete in [results/benchmark_text.md](file:///c:/Users/alex/Desktop/Alex%20Project/prompalex/results/benchmark_text.md), expand calibrated Code Hard tasks (`< 70%` baseline) beyond `n=2` (`expr_evaluator`, `rle_decode`) and add confidence intervals over larger multi-domain sets rather than tiny-`n` descriptive spreads.
   3. **Multi-language & property-based Code Mode**: Extend `CodeAnalyzerAgent` / `scan_python_code` beyond single-file Python functions and add randomized Hypothesis-style invariant generators rather than only 12 discrete JSON test cases.
