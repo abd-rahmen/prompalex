@@ -21,6 +21,7 @@ from src.presets import load_eval_prompts
 BENCH_START = "<!-- BENCHMARK_RESULTS_START -->"
 BENCH_END = "<!-- BENCHMARK_RESULTS_END -->"
 COST_PROXY_PER_1M_TOKENS_USD = 0.20
+MIN_GROQ_REQUESTS_BUFFER = 60
 
 
 def _fmt_num_spread(vals: list[float]) -> str:
@@ -397,6 +398,15 @@ async def _run_benchmark(
                     "(previous run stopped by circuit_breaker); rerunning..."
                 )
 
+            rem, rem_model, rem_reset = llm.min_groq_remaining_requests()
+            if rem is not None and rem < MIN_GROQ_REQUESTS_BUFFER:
+                print(
+                    f"[Quota Guard] Stopping cleanly: {rem} Groq requests remaining on '{rem_model}' "
+                    f"(reset in {rem_reset or 'unknown'}; threshold={MIN_GROQ_REQUESTS_BUFFER}). "
+                    f"Saved {len(text_rows)}/{len(text_prompts)} completed Text prompts to {_text_progress_path(config)}."
+                )
+                return 0
+
             print(
                 f"[Text {idx}/{len(text_prompts)}] Benchmarking '{entry['id']}' "
                 f"({entry['category']}, {entry['language']}, {runs} runs)..."
@@ -410,15 +420,37 @@ async def _run_benchmark(
             overfit_runs = 0
             tok_sum = 0
             wall_sum = 0.0
+            aborted_low_quota = False
 
             for r_i in range(1, runs + 1):
-                result = await text_pipeline.run(
-                    entry["raw_prompt"],
-                    use_analyzer_cache=True,
-                    save_run_cache=(r_i == 1),
-                    auto_resume=False,
-                    circuit_breaker_seconds=config.code_benchmark_circuit_breaker_seconds,
-                )
+                rem, rem_model, rem_reset = llm.min_groq_remaining_requests()
+                if rem is not None and rem < MIN_GROQ_REQUESTS_BUFFER:
+                    print(
+                        f"[Quota Guard] Stopping cleanly mid-prompt before '{entry['id']}' run {r_i}/{runs}: "
+                        f"{rem} Groq requests remaining on '{rem_model}' (reset in {rem_reset or 'unknown'}). "
+                        f"Saved {len(text_rows)}/{len(text_prompts)} completed Text prompts to {_text_progress_path(config)}."
+                    )
+                    aborted_low_quota = True
+                    break
+                try:
+                    result = await text_pipeline.run(
+                        entry["raw_prompt"],
+                        use_analyzer_cache=True,
+                        save_run_cache=(r_i == 1),
+                        auto_resume=False,
+                        circuit_breaker_seconds=config.code_benchmark_circuit_breaker_seconds,
+                    )
+                except LLMClientError:
+                    rem, rem_model, rem_reset = llm.min_groq_remaining_requests()
+                    _save_text_progress(config, progress)
+                    if rem is not None and rem < MIN_GROQ_REQUESTS_BUFFER:
+                        print(
+                            f"[Quota Guard] Stopped after LLM error near quota floor ({rem} left on '{rem_model}', "
+                            f"reset in {rem_reset or 'unknown'}). "
+                            f"Saved {len(text_rows)}/{len(text_prompts)} completed Text prompts to {_text_progress_path(config)}."
+                        )
+                        return 0
+                    raise
                 base_train_runs.append(result.baseline_train_score)
                 best_train_runs.append(result.best_train_score)
                 bh = result.holdout_report.baseline_holdout_score
@@ -431,13 +463,19 @@ async def _run_benchmark(
                     overfit_runs += 1
                 tok_sum += result.total_tokens
                 wall_sum += result.wall_time_s
+                rem_after, _, _ = llm.min_groq_remaining_requests()
+                rem_note = f", groq_rem={rem_after}" if rem_after is not None else ""
                 print(
                     f"    [Text {idx}/{len(text_prompts)} run {r_i}/{runs}] "
                     f"train {result.baseline_train_score:.1f}->{result.best_train_score:.1f} | "
-                    f"holdout {bh:.1f}->{oh:.1f} (stop={result.stop_reason})"
+                    f"holdout {bh:.1f}->{oh:.1f} (stop={result.stop_reason}{rem_note})"
                 )
                 if r_i < runs:
                     await asyncio.sleep(5.0)
+
+            if aborted_low_quota:
+                _save_text_progress(config, progress)
+                return 0
 
             row = {
                 "id": entry["id"],

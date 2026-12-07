@@ -319,6 +319,42 @@ class MultiProviderLLMClient:
         self._groq_client = groq_client
         self._gemini_client = gemini_client
         self._thinking_unsupported_models: set[str] = set()
+        self.groq_rate_limits: dict[str, dict[str, str | int]] = {}
+
+    def _record_groq_headers(self, model: str, headers: Any) -> None:
+        if headers is None:
+            return
+        entry: dict[str, str | int] = dict(self.groq_rate_limits.get(model, {}))
+        for hdr_key, out_key, as_int in (
+            ("x-ratelimit-limit-requests", "limit_requests", True),
+            ("x-ratelimit-remaining-requests", "remaining_requests", True),
+            ("x-ratelimit-reset-requests", "reset_requests", False),
+            ("x-ratelimit-limit-tokens", "limit_tokens", True),
+            ("x-ratelimit-remaining-tokens", "remaining_tokens", True),
+            ("x-ratelimit-reset-tokens", "reset_tokens", False),
+        ):
+            val = headers.get(hdr_key)
+            if val is None:
+                continue
+            if as_int:
+                try:
+                    entry[out_key] = int(val)
+                except (TypeError, ValueError):
+                    pass
+            else:
+                entry[out_key] = str(val)
+        if entry:
+            self.groq_rate_limits[model] = entry
+
+    def min_groq_remaining_requests(self) -> tuple[int | None, str | None, str | None]:
+        """Return (min_remaining_requests, model, reset_str) seen across Groq responses."""
+        best: tuple[int | None, str | None, str | None] = (None, None, None)
+        for model, info in self.groq_rate_limits.items():
+            rem = info.get("remaining_requests")
+            if isinstance(rem, int) and (best[0] is None or rem < best[0]):
+                reset = info.get("reset_requests")
+                best = (rem, model, str(reset) if reset is not None else None)
+        return best
 
     def _get_groq(self) -> groq.AsyncGroq:
         if self._groq_client is not None:
@@ -397,10 +433,18 @@ class MultiProviderLLMClient:
 
         async with self.gate.acquire():
             start = time.perf_counter()
-            raw = await asyncio.wait_for(
-                client.chat.completions.create(**kwargs),
-                timeout=timeout_s,
-            )
+            if hasattr(client.chat.completions, "with_raw_response"):
+                raw_http = await asyncio.wait_for(
+                    client.chat.completions.with_raw_response.create(**kwargs),
+                    timeout=timeout_s,
+                )
+                self._record_groq_headers(model, getattr(raw_http, "headers", None))
+                raw = await raw_http.parse()
+            else:
+                raw = await asyncio.wait_for(
+                    client.chat.completions.create(**kwargs),
+                    timeout=timeout_s,
+                )
             latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
 
         choice = raw.choices[0] if raw.choices else None
@@ -527,6 +571,9 @@ class MultiProviderLLMClient:
                     return await call_fn_factory(candidate_model)
                 except Exception as exc:  # noqa: BLE001 - classified explicitly below
                     last_error = exc
+                    if isinstance(exc, groq.APIStatusError):
+                        resp = getattr(exc, "response", None)
+                        self._record_groq_headers(candidate_model, getattr(resp, "headers", None))
                     if _is_auth_error(exc):
                         raise AuthenticationFailedError(
                             f"Authentication failed: check GROQ_API_KEY / GEMINI_API_KEY in .env ({exc})"
@@ -544,7 +591,7 @@ class MultiProviderLLMClient:
                     if _is_network_error(exc):
                         raise NetworkError(
                             f"Network connection failed while calling '{candidate_model}'. "
-                            "Check internet connectivity or use 'Load cached run'."
+                            "Check internet connectivity or use 'Load saved example'."
                         ) from exc
                     if not should_retry:
                         raise LLMClientError(

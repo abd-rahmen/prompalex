@@ -261,3 +261,44 @@ async def test_gemini_sets_thinking_budget_zero_and_falls_back_if_unsupported(tm
     assert seen_configs[1].thinking_config is None
     assert parsed.refined_prompt == "OK"
     assert resp.usage.total_tokens == 30
+
+
+async def test_groq_raw_response_tracks_remaining_requests_and_reset(tmp_path):
+    cfg = make_test_config(tmp_path)
+
+    class RawWrapper:
+        def __init__(self, parsed, headers):
+            self._parsed = parsed
+            self.headers = headers
+
+        async def parse(self):
+            return self._parsed
+
+    class RawCompletions:
+        async def create(self, **kwargs):
+            return RawWrapper(
+                _fake_groq_completion("hello", model=kwargs["model"]),
+                {
+                    "x-ratelimit-limit-requests": "1000",
+                    "x-ratelimit-remaining-requests": "48",
+                    "x-ratelimit-reset-requests": "1m12s",
+                    "x-ratelimit-remaining-tokens": "7500",
+                },
+            )
+
+    fake_groq = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(with_raw_response=RawCompletions()))
+    )
+    client = MultiProviderLLMClient(cfg, groq_client=fake_groq)
+    resp = await client.generate_text(
+        role="executor",
+        model="qwen/qwen3.8-27b",
+        system_prompt="sys",
+        user_prompt="hi",
+        temperature=0.0,
+    )
+    assert resp.content == "hello"
+    rem, model, reset = client.min_groq_remaining_requests()
+    assert rem == 48
+    assert model == "qwen/qwen3.8-27b"
+    assert reset == "1m12s"
