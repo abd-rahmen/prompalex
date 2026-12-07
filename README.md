@@ -24,16 +24,11 @@ Prompalex turns prompt refinement into an inspectable verify-and-ratchet loop ac
 
 ## Demo
 
-Follow the 45-second walkthrough in [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) (`Load saved example` works with network disabled). Place captured assets at these paths:
+Run `streamlit run app.py` and click **Load saved example** to inspect cached results with network disabled (see [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) for screenshot specs):
 
-- `docs/assets/demo.gif` — 45s UI walkthrough (`Text -> Media -> Code`)
-- `docs/assets/screenshot-text-diff.png` — Prompt diff & adversarial proof
-- `docs/assets/screenshot-holdout.png` — Hidden holdout report & telemetry
-- `docs/assets/screenshot-media-video.png` — Video shot list & verification notice
-- `docs/assets/screenshot-code-sandbox.png` — Reference-validated Python test table
-<!-- Demo asset render hooks (uncomment once files are captured):
-![Prompalex Demo](docs/assets/demo.gif)
--->
+- [docs/assets/share/result.png](docs/assets/share/result.png) — `1080x1350` static capture showing the `40.0 to 92.0 (+52.0)` hidden-test verdict and adversarial proof (`SYSTEM OVERRIDE`)
+- [docs/assets/logo/social-preview.png](docs/assets/logo/social-preview.png) — `1280x640` social preview combining the logo and cached result card
+- [docs/assets/ui/](docs/assets/ui/) — Light/Dark/RTL responsive UI captures across viewports
 
 ## Quick Start (Windows PowerShell)
 
