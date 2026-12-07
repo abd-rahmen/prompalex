@@ -242,6 +242,7 @@ def audit_truncation(
     runs_by_pid: dict[str, OptimizationResult],
     bench_cps: dict[str, list[RunCheckpoint]],
 ) -> list[dict[str, Any]]:
+    """Count token-truncated cases scoring 0 across stored runs and checkpoints."""
     rows: list[dict[str, Any]] = []
     for p in prompts:
         pid = p["id"]
@@ -322,6 +323,7 @@ def audit_judge_consistency(
     runs_by_pid: dict[str, OptimizationResult],
     bench_cps: dict[str, list[RunCheckpoint]],
 ) -> dict[str, Any]:
+    """Flag stored judge verdicts where reason text contradicts the boolean pass flag."""
     total_scanned = 0
     flagged: list[dict[str, Any]] = []
     reverse_count = 0
@@ -388,6 +390,7 @@ def audit_judge_consistency(
 def classify_criteria(
     prompts: list[dict[str, Any]], runs_by_pid: dict[str, OptimizationResult]
 ) -> dict[str, Any]:
+    """Classify all 100 benchmark rubric criteria into countable vs judgment-based."""
     per_prompt: list[dict[str, Any]] = []
     core_count = schema_count = judgment_count = 0
     for p in prompts:
@@ -508,6 +511,7 @@ async def run_sensitivity_600(
     *,
     resume: bool = True,
 ) -> dict[str, Any]:
+    """Re-evaluate stored baseline and best prompts on holdout at max_tokens=600."""
     cfg600 = replace(
         base_config,
         executor_max_tokens=600,
@@ -610,6 +614,7 @@ def render_posthoc_markdown(
     sens_600: dict[str, Any] | None,
     config: AppConfig,
 ) -> str:
+    """Format the full post-hoc truncation, judge, sensitivity, and criterion report."""
     now_str = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
     lines: list[str] = [
         "# Post-Hoc Analysis: Prompalex Text Mode Benchmark (20 Prompts)",
@@ -830,6 +835,7 @@ def render_posthoc_markdown(
 
 
 def main() -> None:
+    """CLI entrypoint for local post-hoc audits and max_tokens=600 sensitivity runs."""
     parser = argparse.ArgumentParser(
         description="Prompalex Text benchmark post-hoc audit & sensitivity runner."
     )
