@@ -15,7 +15,8 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
-# Prompalex runtime caches, checkpoints & temp results
+# Prompalex runtime caches, checkpoints, local history & temp results
 cache/
+history/
 checkpoints/
 results/tmp/

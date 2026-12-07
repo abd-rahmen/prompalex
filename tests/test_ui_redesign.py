@@ -52,7 +52,7 @@ def test_timeline_steps_and_friendly_errors():
 
     assert "GROQ_API_KEY" in format_friendly_error(MissingAPIKeyError("missing"), "en")
     assert "GROQ_API_KEY" in format_friendly_error(AuthenticationFailedError("401"), "en")
-    assert "Load cached run" in format_friendly_error(NetworkError("offline"), "en")
+    assert "Load saved example" in format_friendly_error(NetworkError("offline"), "en")
     assert "limit: 0" in format_friendly_error(QuotaLimitZeroError("quota"), "en")
 
 
@@ -81,7 +81,7 @@ async def test_ui_theme_arabic_rtl_and_partial_states(tmp_path, monkeypatch):
     assert "عملاء" in at.text_area[0].value
 
     # Load cached run works cleanly in Arabic/RTL
-    next(b for b in at.button if b.label == "Load cached run").click().run(timeout=15)
+    next(b for b in at.button if b.label == "Load saved example").click().run(timeout=15)
     assert not at.exception
     assert any("Final Optimized Prompt" in s.value for s in at.subheader)
     assert any("Hidden Holdout Report" in s.value for s in at.subheader)
@@ -115,7 +115,7 @@ async def test_ui_renders_code_tests_not_reliable_stop(tmp_path, monkeypatch):
     app_path = Path(__file__).resolve().parent.parent / "app.py"
     at = AppTest.from_file(str(app_path)).run(timeout=15)
     at.radio[0].set_value("Code").run(timeout=15)
-    next(b for b in at.button if b.label == "Load cached run").click().run(timeout=15)
+    next(b for b in at.button if b.label == "Load saved example").click().run(timeout=15)
     assert not at.exception
     assert any("tests not reliable for this task" in e.value for e in at.error)
 
@@ -128,6 +128,6 @@ async def test_ui_renders_circuit_breaker_partial_notice_and_overfit_wording(tmp
     monkeypatch.setenv("PROMPALEX_CACHE_DIR", str(cfg.cache_dir))
     app_path = Path(__file__).resolve().parent.parent / "app.py"
     at = AppTest.from_file(str(app_path)).run(timeout=15)
-    next(b for b in at.button if b.label == "Load cached run").click().run(timeout=15)
+    next(b for b in at.button if b.label == "Load saved example").click().run(timeout=15)
     assert not at.exception
     assert any("Final Optimized Prompt" in s.value for s in at.subheader)

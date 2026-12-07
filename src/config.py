@@ -12,6 +12,80 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 
 
 @dataclass(frozen=True)
+class MediaGeneratorProfile:
+    """Formatting rules and length bounds for a target image/video generator."""
+
+    id: str
+    label: str
+    supported_modes: tuple[str, ...]
+    description: str
+    min_words: int
+    max_words: int
+    video_min_words: int
+    video_max_words: int
+    formatting_rules: str
+
+
+DEFAULT_MEDIA_GENERATOR_PROFILES: tuple[MediaGeneratorProfile, ...] = (
+    MediaGeneratorProfile(
+        id="generic",
+        label="Generic",
+        supported_modes=("image", "video"),
+        description="Neutral structured sections separating subject, scene, style, lighting, camera, settings, and negative prompt.",
+        min_words=20,
+        max_words=180,
+        video_min_words=35,
+        video_max_words=320,
+        formatting_rules="Use clear labeled visual lines or concise clauses; keep negative terms out of main_prompt.",
+    ),
+    MediaGeneratorProfile(
+        id="midjourney",
+        label="Midjourney-style",
+        supported_modes=("image",),
+        description="Compact comma-separated phrases with parameters (--ar) placed at the end.",
+        min_words=10,
+        max_words=80,
+        video_min_words=25,
+        video_max_words=140,
+        formatting_rules="Compact comma-separated visual tokens ending with --ar <ratio>; keep negative tokens in negative_prompt.",
+    ),
+    MediaGeneratorProfile(
+        id="dalle",
+        label="DALL-E / GPT-image-style",
+        supported_modes=("image",),
+        description="Natural descriptive sentences without bracket weights or CLI flags.",
+        min_words=15,
+        max_words=140,
+        video_min_words=30,
+        video_max_words=220,
+        formatting_rules="Write flowing natural sentences describing scene, style, lighting, and framing; keep negative terms separate.",
+    ),
+    MediaGeneratorProfile(
+        id="stable_diffusion",
+        label="Stable Diffusion-style",
+        supported_modes=("image",),
+        description="Weighted keyword tags like (subject:1.2) paired with a separate negative prompt.",
+        min_words=10,
+        max_words=110,
+        video_min_words=25,
+        video_max_words=180,
+        formatting_rules="Use weighted keyword tags (phrase:1.2) separated by commas; place exclusions only in negative_prompt.",
+    ),
+    MediaGeneratorProfile(
+        id="veo_runway",
+        label="Veo / Runway-style",
+        supported_modes=("video",),
+        description="Sequential shot list specifying camera movement and explicit duration per shot.",
+        min_words=20,
+        max_words=180,
+        video_min_words=25,
+        video_max_words=260,
+        formatting_rules="Format numbered sequential shots with per-shot duration, camera movement, and temporal continuity cues.",
+    ),
+)
+
+
+@dataclass(frozen=True)
 class ModelDefaults:
     """Default model identifiers used when `.env` does not override a role."""
 
@@ -111,6 +185,7 @@ class AppConfig:
     media_video_max_shots: int = 5
     tier2_runs_per_prompt: int = 2
     tier2_max_generations: int = 4
+    media_generator_profiles: tuple[MediaGeneratorProfile, ...] = DEFAULT_MEDIA_GENERATOR_PROFILES
 
     # Code mode constraints, weights & sandbox limits
     code_required_train_count: int = 6
@@ -129,10 +204,13 @@ class AppConfig:
     code_sandbox_max_output_bytes: int = 32_768
     code_docker_image: str = "python:3.12-slim"
 
-    # Directories
+    # Directories & deployment flags
     root_dir: Path = field(default=ROOT_DIR)
     cache_dir: Path = field(default=ROOT_DIR / "cache")
     results_dir: Path = field(default=ROOT_DIR / "results")
+    history_dir: Path = field(default=ROOT_DIR / "history")
+    repo_url: str | None = None
+    public_demo_mode: bool = False
 
     @property
     def analysis_cache_dir(self) -> Path:
@@ -153,6 +231,13 @@ class AppConfig:
     def media_cache_dir(self) -> Path:
         """Directory storing Tier 2 generated media artifacts."""
         return self.cache_dir / "media"
+
+    def get_media_profile(self, profile_id: str) -> MediaGeneratorProfile:
+        """Return configured MediaGeneratorProfile matching profile_id (defaults to generic)."""
+        for profile in self.media_generator_profiles:
+            if profile.id == profile_id:
+                return profile
+        return self.media_generator_profiles[0]
 
     def model_signature(self) -> dict[str, str]:
         """Return configured model IDs keyed by role for cache hashing."""
@@ -188,8 +273,17 @@ def load_config(env_path: Path | None = None, override_env: bool = False) -> App
         return stripped if stripped else default
 
     cache_override = _clean_env("PROMPALEX_CACHE_DIR")
+    history_override = _clean_env("PROMPALEX_HISTORY_DIR")
     bench_cb_raw = _clean_env("CODE_BENCHMARK_CIRCUIT_BREAKER_SECONDS")
     bench_cb = float(bench_cb_raw) if bench_cb_raw else 900.0
+    repo_url_raw = _clean_env("PROMPALEX_REPO_URL")
+    repo_url = (
+        repo_url_raw.rstrip("/")
+        if repo_url_raw and repo_url_raw.startswith(("https://", "http://"))
+        else None
+    )
+    public_demo_raw = (_clean_env("PROMPALEX_PUBLIC_DEMO") or "").lower()
+    public_demo_mode = public_demo_raw in {"1", "true", "yes", "on"}
     return AppConfig(
         groq_api_key=_clean_env("GROQ_API_KEY"),
         gemini_api_key=_clean_env("GEMINI_API_KEY") or _clean_env("GOOGLE_API_KEY"),
@@ -203,4 +297,7 @@ def load_config(env_path: Path | None = None, override_env: bool = False) -> App
         image_model=_clean_env("IMAGE_MODEL", ModelDefaults.image) or ModelDefaults.image,
         code_benchmark_circuit_breaker_seconds=bench_cb,
         cache_dir=Path(cache_override) if cache_override else ROOT_DIR / "cache",
+        history_dir=Path(history_override) if history_override else ROOT_DIR / "history",
+        repo_url=repo_url,
+        public_demo_mode=public_demo_mode,
     )

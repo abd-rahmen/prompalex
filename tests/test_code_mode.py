@@ -418,7 +418,7 @@ async def test_ui_code_mode_renders_and_loads_cached_run(tmp_path, monkeypatch):
     assert not at.exception
     assert any("best-effort protection" in c.value for c in at.caption)
 
-    load_btn = next(b for b in at.button if b.label == "Load cached run")
+    load_btn = next(b for b in at.button if b.label == "Load saved example")
     load_btn.click().run(timeout=15)
     assert not at.exception
     assert any("Validated Test Suite" in s.value for s in at.subheader)

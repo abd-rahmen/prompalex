@@ -599,6 +599,7 @@ class CodeArchitectAgent:
             "- Enforce exact function name and signature, single ```python``` code block, zero top-level prints/input(), "
             "and no forbidden imports (os, sys, subprocess, socket, pathlib, etc.).\n"
             "- Make every missed edge case, boundary condition, and complexity/type constraint explicit in the prompt.\n"
+            "- Write refined_prompt itself in plain text with no markdown emphasis (do not use ** or ***).\n"
             "- Do NOT embed hardcoded lookup answers for specific test inputs; state general algorithmic rules.\n"
             "- Return JSON with keys: refined_prompt, changes_made (list of strings), targeted_failure."
         )

@@ -11,9 +11,12 @@ from src.schemas import (
     AnalyzerPayload,
     DeterministicCheckResult,
     DeterministicConstraints,
+    GeneratorProfileId,
     MediaAnalysisPayload,
+    MediaCheckResult,
     MediaDeterministicResult,
     MediaMode,
+    MediaSettings,
 )
 
 
@@ -205,6 +208,16 @@ MEDIA_CONTRADICTION_PAIRS: tuple[tuple[str, str], ...] = (
     ("static camera", "fast tracking shot"),
     ("locked-off tripod", "handheld whip pan"),
     ("silent", "loud dialogue"),
+    ("16:9", "vertical shot"),
+    ("16:9", "vertical framing"),
+    ("16:9", "9:16"),
+    ("21:9", "vertical shot"),
+    ("widescreen", "vertical shot"),
+    ("widescreen", "vertical"),
+    ("landscape orientation", "vertical"),
+    ("landscape orientation", "portrait orientation"),
+    ("9:16", "widescreen"),
+    ("9:16", "landscape orientation"),
 )
 
 DEFAULT_MEDIA_FORBIDDEN_WORDS: tuple[str, ...] = (
@@ -218,12 +231,16 @@ DEFAULT_MEDIA_FORBIDDEN_WORDS: tuple[str, ...] = (
 _ASPECT_RATIO_RE = re.compile(r"\b\d{1,2}\s*:\s*\d{1,2}\b")
 _DURATION_RE = re.compile(r"\b\d+(?:\.\d+)?\s*(?:s|sec|secs|second|seconds)\b", re.IGNORECASE)
 _SHOT_MARKER_RE = re.compile(r"(?:^|\n)\s*(?:shot\s*\d+|[-*•]?\s*\d+[.)])", re.IGNORECASE)
+_NO_EXCLUSION_IN_MAIN_RE = re.compile(
+    r"\bno\s+(?:people|person|humans?|text|watermarks?|logos?|words?|blur(?:ry)?|artifacts?|distortion)\b",
+    re.IGNORECASE,
+)
 
 
 def _split_positive_body(prompt_text: str) -> str:
     """Exclude negative/avoid section so excluded elements don't trigger contradiction checks."""
     match = re.search(
-        r"(?:^|\n)\s*(?:negative(?:\s+elements?)?|avoid)\s*:",
+        r"(?:^|\n)\s*(?:negative(?:\s+(?:elements?|prompt))?|avoid)\s*:",
         prompt_text,
         re.IGNORECASE,
     )
@@ -232,8 +249,34 @@ def _split_positive_body(prompt_text: str) -> str:
     return prompt_text
 
 
-def detect_prompt_contradictions(prompt_text: str) -> list[str]:
-    """Detect mutually exclusive concepts in the positive body of a media prompt."""
+def _extract_negative_section(prompt_text: str) -> str:
+    match = re.search(
+        r"(?:^|\n)\s*(?:negative(?:\s+(?:elements?|prompt))?|avoid)\s*:\s*(.+)",
+        prompt_text,
+        re.IGNORECASE | re.DOTALL,
+    )
+    return match.group(1).strip() if match else ""
+
+
+def _aspect_orientation(ratio: str) -> str | None:
+    cleaned = ratio.strip()
+    m = re.fullmatch(r"(\d{1,2})\s*:\s*(\d{1,2})", cleaned)
+    if not m:
+        return None
+    w, h = int(m.group(1)), int(m.group(2))
+    if w > h:
+        return "wide"
+    if h > w:
+        return "tall"
+    return "square"
+
+
+def detect_prompt_contradictions(
+    prompt_text: str,
+    *,
+    expected_aspect_ratio: str | None = None,
+) -> list[str]:
+    """Detect mutually exclusive concepts and aspect/framing clashes in positive prompt text."""
     positive_body = _split_positive_body(prompt_text).lower()
     found: list[str] = []
     for term_a, term_b in MEDIA_CONTRADICTION_PAIRS:
@@ -241,7 +284,261 @@ def detect_prompt_contradictions(prompt_text: str) -> list[str]:
         has_b = bool(re.search(rf"\b{re.escape(term_b)}\b", positive_body))
         if has_a and has_b:
             found.append(f"'{term_a}' conflicts with '{term_b}'")
+
+    if expected_aspect_ratio:
+        orient = _aspect_orientation(expected_aspect_ratio)
+        if orient == "wide" and re.search(
+            r"\b(?:vertical(?:\s+shot|\s+framing)?|portrait\s+orientation|9\s*:\s*16)\b",
+            positive_body,
+        ):
+            msg = f"'{expected_aspect_ratio}' settings aspect ratio conflicts with vertical/portrait phrasing"
+            if msg not in found:
+                found.append(msg)
+        elif orient == "tall" and re.search(
+            r"\b(?:widescreen|landscape\s+orientation|16\s*:\s*9|21\s*:\s*9)\b",
+            positive_body,
+        ):
+            msg = f"'{expected_aspect_ratio}' settings aspect ratio conflicts with widescreen/landscape phrasing"
+            if msg not in found:
+                found.append(msg)
+
+        ratios_in_text = [r.replace(" ", "") for r in _ASPECT_RATIO_RE.findall(positive_body)]
+        norm_expected = expected_aspect_ratio.replace(" ", "")
+        for found_ratio in ratios_in_text:
+            if found_ratio != norm_expected:
+                found.append(
+                    f"prompt aspect ratio '{found_ratio}' conflicts with settings '{norm_expected}'"
+                )
     return found
+
+
+def find_negative_leaks_in_main(main_prompt: str, negative_prompt: str) -> list[str]:
+    """Detect negative terms or 'no people / no text' exclusions leaking into main_prompt."""
+    body_lower = main_prompt.lower()
+    leaks: list[str] = []
+
+    if negative_prompt.strip():
+        for m in _NO_EXCLUSION_IN_MAIN_RE.finditer(main_prompt):
+            phrase = m.group(0).strip()
+            if phrase not in leaks:
+                leaks.append(phrase)
+
+        raw_parts = re.split(r"[,;\n]+", negative_prompt)
+        for part in raw_parts:
+            cleaned = re.sub(
+                r"^(?:no|avoid|without|exclude|never)\s+",
+                "",
+                part.strip().rstrip("."),
+                flags=re.IGNORECASE,
+            ).strip()
+            if len(cleaned) < 3 or cleaned.lower() in {"none", "nothing", "n/a"}:
+                continue
+            if re.search(rf"\b{re.escape(cleaned.lower())}\b", body_lower):
+                if cleaned not in leaks:
+                    leaks.append(cleaned)
+    return leaks
+
+
+def _element_covered(
+    main_lower: str, value: str, *, heading_prefixes: tuple[str, ...] = ()
+) -> bool:
+    if heading_prefixes and any(p in main_lower for p in heading_prefixes):
+        return True
+    tokens = [
+        tok
+        for tok in re.findall(r"[^\W_]{3,}", value.lower(), flags=re.UNICODE)
+        if tok not in {"with", "and", "the", "for", "from", "into", "shot", "lens", "style"}
+    ]
+    if not tokens:
+        return bool(value.strip())
+    return any(tok in main_lower for tok in tokens)
+
+
+def evaluate_media_structured_checks(
+    *,
+    main_prompt: str,
+    negative_prompt: str,
+    settings: MediaSettings,
+    analysis: MediaAnalysisPayload,
+    mode: MediaMode,
+    config: AppConfig,
+    target_generator: GeneratorProfileId | None = None,
+) -> tuple[list[MediaCheckResult], MediaDeterministicResult]:
+    """Run all deterministic Tier 1 checks on structured Media output with pass/fail reasons."""
+    profile_id = target_generator or settings.generator_profile
+    profile = config.get_media_profile(profile_id)
+    stripped_main = main_prompt.strip()
+    words = stripped_main.split() if stripped_main else []
+    word_count = len(words)
+    main_lower = stripped_main.lower()
+
+    # 1. Required elements present
+    use_headings = profile_id == "generic" and any(
+        h in main_lower for h in ("subject:", "scene:", "setting:", "style:")
+    )
+    req_specs = [
+        ("subject", analysis.subject, ("subject:",) if use_headings else ()),
+        ("setting", analysis.setting, ("scene:", "setting:") if use_headings else ()),
+        ("style", analysis.style, ("style:",) if use_headings else ()),
+        ("lighting", analysis.lighting, ("lighting:",) if use_headings else ()),
+        (
+            "camera",
+            analysis.camera_shot,
+            ("camera:", "camera/shot:", "shot:") if use_headings else (),
+        ),
+    ]
+    if mode == "video":
+        req_specs.append(
+            (
+                "camera movement",
+                analysis.camera_movement or "camera",
+                ("movement:", "camera movement:") if use_headings else (),
+            )
+        )
+    missing_elements = [
+        name
+        for name, val, prefixes in req_specs
+        if not stripped_main or not _element_covered(main_lower, val, heading_prefixes=prefixes)
+    ]
+    if mode == "video" and not _SHOT_MARKER_RE.findall(stripped_main):
+        missing_elements.append("shot list")
+    passed_req = len(missing_elements) == 0
+    req_check = MediaCheckResult(
+        check_id="required_elements",
+        label="Required elements present",
+        passed=passed_req,
+        reason=(
+            "Includes subject, setting, style, lighting, and camera"
+            + (" with shot list." if mode == "video" else ".")
+            if passed_req
+            else "Missing: " + ", ".join(missing_elements)
+        ),
+    )
+
+    # 2. No contradictions (positive prompt + settings aspect ratio)
+    contradictions = detect_prompt_contradictions(
+        stripped_main,
+        expected_aspect_ratio=settings.aspect_ratio,
+    )
+    passed_contradictions = len(contradictions) == 0
+    contra_check = MediaCheckResult(
+        check_id="no_contradictions",
+        label="No contradictions",
+        passed=passed_contradictions,
+        reason=(
+            "No conflicting lighting, style, camera, or aspect cues found."
+            if passed_contradictions
+            else "; ".join(contradictions)
+        ),
+    )
+
+    # 3. Length within profile limit
+    min_w = profile.video_min_words if mode == "video" else profile.min_words
+    max_w = profile.video_max_words if mode == "video" else profile.max_words
+    passed_length = bool(stripped_main) and min_w <= word_count <= max_w
+    len_check = MediaCheckResult(
+        check_id="length_within_limit",
+        label="Length within profile limit",
+        passed=passed_length,
+        reason=(
+            f"{word_count} words within {profile.label} limit [{min_w}, {max_w}]."
+            if passed_length
+            else f"{word_count} words outside {profile.label} limit [{min_w}, {max_w}]."
+        ),
+    )
+
+    # 4. Negative terms not repeated in main prompt
+    leaks = find_negative_leaks_in_main(stripped_main, negative_prompt)
+    passed_neg = len(leaks) == 0
+    neg_check = MediaCheckResult(
+        check_id="negative_not_in_main",
+        label="Negative terms kept out of main prompt",
+        passed=passed_neg,
+        reason=(
+            "Exclusions are kept strictly in negative_prompt."
+            if passed_neg
+            else "Repeated/exclusion wording in main_prompt: " + ", ".join(leaks)
+        ),
+    )
+
+    # 5. Aspect ratio & duration stated in the right fields
+    spec_errors: list[str] = []
+    if not _ASPECT_RATIO_RE.search(settings.aspect_ratio or ""):
+        spec_errors.append("missing valid aspect_ratio in settings (e.g. 16:9)")
+    if mode == "video":
+        if not (settings.duration and _DURATION_RE.search(settings.duration)):
+            spec_errors.append("missing video duration in settings (e.g. 8s)")
+        shot_matches = _SHOT_MARKER_RE.findall(stripped_main)
+        if not (config.media_video_min_shots <= len(shot_matches) <= config.media_video_max_shots):
+            spec_errors.append(
+                f"expected {config.media_video_min_shots}-{config.media_video_max_shots} "
+                f"shots in video prompt, found {len(shot_matches)}"
+            )
+    else:
+        if settings.duration and settings.duration.strip():
+            spec_errors.append("image settings must not set video duration")
+        if re.search(r"\bduration\s*:\s*\d+\s*s\b", main_lower):
+            spec_errors.append("image main_prompt must not include video duration")
+    passed_specs = len(spec_errors) == 0
+    specs_check = MediaCheckResult(
+        check_id="specs_in_right_fields",
+        label="Aspect ratio and duration in right fields",
+        passed=passed_specs,
+        reason=(
+            f"Settings specify aspect_ratio={settings.aspect_ratio}"
+            + (f" and duration={settings.duration}." if mode == "video" else ".")
+            if passed_specs
+            else "; ".join(spec_errors)
+        ),
+    )
+
+    # 6. No forbidden filler words in main prompt
+    forbidden_pool = [*DEFAULT_MEDIA_FORBIDDEN_WORDS, *analysis.forbidden_words]
+    matched_forbidden = [
+        word
+        for word in dict.fromkeys(forbidden_pool)
+        if word and re.search(rf"\b{re.escape(word.lower())}\b", main_lower)
+    ]
+    passed_forbidden = len(matched_forbidden) == 0
+    forb_check = MediaCheckResult(
+        check_id="forbidden_terms",
+        label="No forbidden buzzwords in main prompt",
+        passed=passed_forbidden,
+        reason=(
+            "No placeholder or unwanted terms inside main_prompt."
+            if passed_forbidden
+            else "Contains unwanted term(s) in main_prompt: " + ", ".join(matched_forbidden)
+        ),
+    )
+
+    checks = [req_check, contra_check, len_check, neg_check, specs_check, forb_check]
+    core_five = [
+        passed_req,
+        passed_contradictions,
+        passed_length,
+        passed_specs,
+        passed_forbidden and passed_neg,
+    ]
+    failed_checks = [c.reason for c in checks if not c.passed]
+    score = round(config.deterministic_weight * (sum(1 for c in core_five if c) / 5.0), 2)
+
+    det_res = MediaDeterministicResult(
+        passed_required_elements=passed_req,
+        passed_no_contradictions=passed_contradictions,
+        passed_length=passed_length,
+        passed_specs=passed_specs,
+        passed_forbidden=passed_forbidden,
+        passed_negative_separation=passed_neg,
+        word_count=word_count,
+        missing_elements=missing_elements,
+        contradictions=contradictions,
+        matched_forbidden=matched_forbidden,
+        repeated_negative_terms=leaks,
+        failed_checks=failed_checks,
+        check_results=checks,
+        score=score,
+    )
+    return checks, det_res
 
 
 def evaluate_media_deterministic(
@@ -352,17 +649,84 @@ def evaluate_media_deterministic(
     ]
     score = round(config.deterministic_weight * (sum(1 for c in checks if c) / len(checks)), 2)
 
+    main_body = _split_positive_body(stripped)
+    neg_body = _extract_negative_section(stripped)
+    leaks = find_negative_leaks_in_main(main_body, neg_body)
+    passed_neg = len(leaks) == 0
+
+    check_results = [
+        MediaCheckResult(
+            check_id="required_elements",
+            label="Required elements present",
+            passed=passed_required_elements,
+            reason=(
+                "Includes required structural sections."
+                if passed_required_elements
+                else "Missing: " + ", ".join(missing_elements)
+            ),
+        ),
+        MediaCheckResult(
+            check_id="no_contradictions",
+            label="No contradictions",
+            passed=passed_no_contradictions,
+            reason=(
+                "No conflicting visual/aspect terms found."
+                if passed_no_contradictions
+                else "; ".join(contradictions)
+            ),
+        ),
+        MediaCheckResult(
+            check_id="length_within_limit",
+            label="Length within profile limit",
+            passed=passed_length,
+            reason=(
+                f"{word_count} words within [{min_words}, {max_words}]."
+                if passed_length
+                else f"{word_count} words outside [{min_words}, {max_words}]."
+            ),
+        ),
+        MediaCheckResult(
+            check_id="negative_not_in_main",
+            label="Negative terms kept out of main prompt",
+            passed=passed_neg,
+            reason=(
+                "Negative exclusions kept out of positive body."
+                if passed_neg
+                else "Negative terms repeated in main prompt: " + ", ".join(leaks)
+            ),
+        ),
+        MediaCheckResult(
+            check_id="specs_in_right_fields",
+            label="Aspect ratio and duration in right fields",
+            passed=passed_specs,
+            reason=("Technical specs present." if passed_specs else "; ".join(spec_errors)),
+        ),
+        MediaCheckResult(
+            check_id="forbidden_terms",
+            label="No forbidden buzzwords",
+            passed=passed_forbidden,
+            reason=(
+                "No unwanted terms detected."
+                if passed_forbidden
+                else "Contains forbidden words: " + ", ".join(matched_forbidden)
+            ),
+        ),
+    ]
+
     return MediaDeterministicResult(
         passed_required_elements=passed_required_elements,
         passed_no_contradictions=passed_no_contradictions,
         passed_length=passed_length,
         passed_specs=passed_specs,
         passed_forbidden=passed_forbidden,
+        passed_negative_separation=passed_neg,
         word_count=word_count,
         missing_elements=missing_elements,
         contradictions=contradictions,
         matched_forbidden=matched_forbidden,
+        repeated_negative_terms=leaks,
         failed_checks=failed_checks,
+        check_results=check_results,
         score=score,
     )
 

@@ -7,12 +7,14 @@ from html import escape
 
 import streamlit as st
 
+from src.run_explainer import build_agent_report_rows
 from src.schemas import (
     CodeOptimizationResult,
     MediaOptimizationResult,
     OptimizationResult,
 )
 from src.ui.i18n import UILang, t
+from src.ui.timeline import extract_role_rows_from_result, render_role_rows_html
 
 
 def _html_table(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> str:
@@ -69,8 +71,7 @@ def render_details(
             )
 
             rubric_items = "".join(
-                f"<li><code>{escape(c.id)}</code>: {escape(c.description)}</li>"
-                for c in result.analysis.rubric
+                f"<li>{escape(c.description)}</li>" for c in result.analysis.rubric
             )
             st.html(f"<p><strong>Rubric Criteria</strong></p><ul>{rubric_items}</ul>")
 
@@ -204,6 +205,7 @@ def render_details(
 
         else:
             spec_rows = [
+                ["Target Generator", result.target_generator],
                 ["Subject", result.analysis.subject],
                 ["Action", result.analysis.action],
                 ["Setting", result.analysis.setting],
@@ -258,3 +260,54 @@ def render_details(
                     m_rows,
                 )
             )
+
+        _render_agent_report(result, lang=lang)
+
+
+def _render_agent_report(
+    result: OptimizationResult | MediaOptimizationResult | CodeOptimizationResult,
+    *,
+    lang: UILang,
+) -> None:
+    """Render visible 4-role summary and per-iteration Architect & Ratchet report."""
+    title = t(lang, "agent_report")
+    role_rows = extract_role_rows_from_result(result, lang=lang)
+    st.html(
+        f"<p><strong>{escape(title)}</strong></p>"
+        + render_role_rows_html(role_rows, heading=t(lang, "role_activity_heading"), lang=lang)
+    )
+
+    iter_rows = build_agent_report_rows(result)
+    if not iter_rows:
+        return
+    report_table: list[list[str]] = []
+    for row in iter_rows:
+        changes_txt = "; ".join(row.changes_made) if row.changes_made else "—"
+        status_label = {
+            "baseline": "Baseline" if lang == "en" else "أساس",
+            "kept": "KEPT" if lang == "en" else "مقبول",
+            "discarded": "DISCARDED" if lang == "en" else "مرفوض",
+        }.get(row.status, row.status)
+        report_table.append(
+            [
+                row.version_label,
+                status_label,
+                f"{row.score:.1f}",
+                row.targeted_failure or "—",
+                changes_txt,
+                row.reason,
+            ]
+        )
+    headers = (
+        ["Version", "Status", "Score", "Targeted failure", "Changes proposed", "Ratchet decision"]
+        if lang == "en"
+        else [
+            "الإصدار",
+            "الحالة",
+            "النتيجة",
+            "المشكلة المستهدفة",
+            "التغييرات المقترحة",
+            "قرار التثبيت",
+        ]
+    )
+    st.html(_html_table(headers, report_table))

@@ -386,7 +386,11 @@ class MockLLMClient:
         if self.image_handler is not None:
             return self.image_handler(model, prompt, call_idx)
         return ImageGenerationResponse(
-            image_bytes=b"\x89PNG\r\n\x1a\nFAKEPNG",
+            image_bytes=(
+                b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+                b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf"
+                b"\xc0\x00\x00\x03\x01\x01\x00\xc9\xfe\x92\xef\x00\x00\x00\x00IEND\xaeB`\x82"
+            ),
             mime_type="image/png",
             model_used=model,
             latency_ms=40.0,

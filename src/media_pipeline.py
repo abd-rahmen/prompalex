@@ -23,10 +23,17 @@ from src.media_agents import (
     MediaPromptJudge,
     MediaVisionJudge,
 )
+from src.media_formatter import (
+    build_media_variants_and_structured,
+    reconcile_media_assumptions,
+    regenerate_media_from_assumptions,
+)
 from src.pipeline import TraceCallback, compute_independence_degraded
 from src.schemas import (
     GeneratedImageEval,
+    GeneratorProfileId,
     MediaAnalysisResult,
+    MediaAssumption,
     MediaIterationRecord,
     MediaMode,
     MediaOptimizationResult,
@@ -83,6 +90,7 @@ class MediaPrompalexPipeline:
         model_used: str | None = None,
         tokens: int = 0,
         latency_ms: float | None = None,
+        data: dict[str, object] | None = None,
     ) -> None:
         event = TraceEvent(
             timestamp=datetime.now(UTC).isoformat(),
@@ -94,6 +102,7 @@ class MediaPrompalexPipeline:
             model_used=model_used,
             tokens=tokens,
             latency_ms=latency_ms,
+            data=data or {},
         )
         events.append(event)
         if callback is not None:
@@ -192,6 +201,14 @@ class MediaPrompalexPipeline:
                     model_used=gen_resp.model_used,
                     tokens=eval_item.usage.total_tokens,
                     latency_ms=round(gen_resp.latency_ms + v_latency, 2),
+                    data={
+                        "executor_model": gen_resp.model_used,
+                        "executor_tokens": gen_resp.usage.total_tokens,
+                        "executor_latency_ms": round(gen_resp.latency_ms, 2),
+                        "judge_model": v_model,
+                        "judge_tokens": v_usage.total_tokens,
+                        "judge_latency_ms": round(v_latency, 2),
+                    },
                 )
             except ImageGenerationBlockedError as exc:
                 status = "partial" if images else "blocked"
@@ -215,9 +232,8 @@ class MediaPrompalexPipeline:
         vision_model = images[0].vision_judge_model if images else self.config.judge_model
         image_model_used = images[0].image_model if images else self.config.image_model
         disclosure = (
-            f"Measured on {len(images)} image(s) ({len(raw_scores)} raw, "
-            f"{len(opt_scores)} optimized), judged by a vision model ({vision_model}). "
-            "Image output varies between runs."
+            f"{len(images)} images, judged by a vision model, small sample, results vary "
+            f"({len(raw_scores)} raw, {len(opt_scores)} optimized; {vision_model})."
             if images
             else "No images generated; Tier 2 visual verification unavailable."
         )
@@ -305,6 +321,15 @@ class MediaPrompalexPipeline:
                 score=score,
                 model_used=gen_resp.model_used,
                 tokens=item.usage.total_tokens,
+                latency_ms=round(gen_resp.latency_ms + v_latency, 2),
+                data={
+                    "executor_model": gen_resp.model_used,
+                    "executor_tokens": gen_resp.usage.total_tokens,
+                    "executor_latency_ms": round(gen_resp.latency_ms, 2),
+                    "judge_model": v_model,
+                    "judge_tokens": v_usage.total_tokens,
+                    "judge_latency_ms": round(v_latency, 2),
+                },
             )
             return Tier2VerificationReport(
                 enabled=True,
@@ -348,6 +373,7 @@ class MediaPrompalexPipeline:
         raw_idea: str,
         *,
         mode: MediaMode,
+        target_generator: GeneratorProfileId = "generic",
         verify_with_generation: bool = False,
         preview_shot1_keyframe: bool = False,
         on_trace: TraceCallback | None = None,
@@ -367,7 +393,12 @@ class MediaPrompalexPipeline:
                 f"Maximum supported length is {self.config.max_raw_prompt_chars:,} chars."
             )
 
-        cache_key = compute_cache_key(cleaned_idea, self.config, mode=mode)
+        cache_key = compute_cache_key(
+            cleaned_idea,
+            self.config,
+            mode=mode,
+            target_generator=target_generator,
+        )
         trace_events: list[TraceEvent] = []
         models_used: dict[str, list[str]] = {}
         analyzer_cache_hit = False
@@ -411,7 +442,8 @@ class MediaPrompalexPipeline:
                 self.cache.get_media_analysis(cache_key) if use_analyzer_cache else None
             )
             if cached_analysis is not None:
-                analysis = cached_analysis
+                assumptions = reconcile_media_assumptions(cleaned_idea, cached_analysis, mode)
+                analysis = cached_analysis.model_copy(update={"assumptions": assumptions})
                 analyzer_cache_hit = True
                 _record_model(models_used, "analyzer", analysis.model_used)
                 await self._emit(
@@ -475,12 +507,18 @@ class MediaPrompalexPipeline:
                 model_used=base_eval.judge_model,
                 tokens=base_eval.usage.total_tokens,
                 latency_ms=base_eval.judge_latency_ms,
+                data={
+                    "judge_model": base_eval.judge_model,
+                    "judge_tokens": base_eval.usage.total_tokens,
+                    "judge_latency_ms": round(base_eval.judge_latency_ms, 2),
+                },
             )
             self.cache.save_media_checkpoint(
                 MediaRunCheckpoint(
                     run_id=run_id,
                     mode=mode,
                     cache_key=cache_key,
+                    target_generator=target_generator,
                     raw_idea=cleaned_idea,
                     analysis=analysis,
                     baseline_score=baseline_score,
@@ -513,6 +551,7 @@ class MediaPrompalexPipeline:
                 current_best_prompt=best_prompt,
                 analysis=analysis,
                 evaluation=best_eval,
+                target_generator=target_generator,
             )
             _record_model(models_used, "architect", mutation.model_used)
             await self._emit(
@@ -584,6 +623,11 @@ class MediaPrompalexPipeline:
                 model_used=cand_eval.judge_model,
                 tokens=iter_tokens,
                 latency_ms=cand_eval.judge_latency_ms,
+                data={
+                    "judge_model": cand_eval.judge_model,
+                    "judge_tokens": cand_eval.usage.total_tokens,
+                    "judge_latency_ms": round(cand_eval.judge_latency_ms, 2),
+                },
             )
 
             self.cache.save_media_checkpoint(
@@ -591,6 +635,7 @@ class MediaPrompalexPipeline:
                     run_id=run_id,
                     mode=mode,
                     cache_key=cache_key,
+                    target_generator=target_generator,
                     raw_idea=cleaned_idea,
                     analysis=analysis,
                     baseline_score=baseline_score,
@@ -616,12 +661,27 @@ class MediaPrompalexPipeline:
             elif no_gain_streak >= self.config.plateau_patience:
                 stop_reason = "plateau"
 
+        grounded_assumptions = reconcile_media_assumptions(cleaned_idea, analysis, mode)
+        if grounded_assumptions != analysis.assumptions:
+            analysis = analysis.model_copy(update={"assumptions": grounded_assumptions})
+
+        structured_prompt, variants = build_media_variants_and_structured(
+            raw_idea=cleaned_idea,
+            best_prompt=best_prompt,
+            analysis=analysis,
+            mode=mode,
+            config=self.config,
+            target_generator=target_generator,
+            assumptions=grounded_assumptions,
+        )
+        gen_prompt = structured_prompt.main_prompt or best_prompt
+
         # Optional Tier 2: Image mode verification (max 4 gens) OR Video shot-1 keyframe preview (max 1 gen)
         if mode == "image" and verify_with_generation:
             tier2_report = await self._run_tier2_image_verification(
                 run_id=run_id,
                 raw_idea=cleaned_idea,
-                best_prompt=best_prompt,
+                best_prompt=gen_prompt,
                 analysis=analysis,
                 trace_events=trace_events,
                 on_trace=on_trace,
@@ -632,7 +692,7 @@ class MediaPrompalexPipeline:
             tier2_report = await self._run_video_keyframe_preview(
                 run_id=run_id,
                 analysis=analysis,
-                best_prompt=best_prompt,
+                best_prompt=gen_prompt,
                 trace_events=trace_events,
                 on_trace=on_trace,
                 pipeline_start=pipeline_start,
@@ -665,6 +725,7 @@ class MediaPrompalexPipeline:
                 run_id=run_id,
                 mode=mode,
                 cache_key=cache_key,
+                target_generator=target_generator,
                 raw_idea=cleaned_idea,
                 analysis=analysis,
                 baseline_score=baseline_score,
@@ -696,6 +757,10 @@ class MediaPrompalexPipeline:
             cache_key=cache_key,
             raw_idea=cleaned_idea,
             best_prompt=best_prompt,
+            target_generator=target_generator,
+            assumptions=grounded_assumptions,
+            structured_prompt=structured_prompt,
+            variants=variants,
             baseline_score=baseline_score,
             best_score=best_score,
             score_gain=round(best_score - baseline_score, 2),
@@ -720,3 +785,18 @@ class MediaPrompalexPipeline:
             self.cache.save_media_run(result)
 
         return result
+
+    def regenerate(
+        self,
+        result: MediaOptimizationResult,
+        edited_assumptions: list[MediaAssumption],
+        *,
+        target_generator: GeneratorProfileId | None = None,
+    ) -> MediaOptimizationResult:
+        """Rebuild structured output, variants, and deterministic checks from edited assumptions."""
+        return regenerate_media_from_assumptions(
+            result,
+            edited_assumptions,
+            self.config,
+            target_generator=target_generator,
+        )

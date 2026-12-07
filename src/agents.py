@@ -174,6 +174,7 @@ class ArchitectAgent:
             "Guidelines:\n"
             "- Fix the exact failure modes observed without losing core intent or adding fluff.\n"
             "- Make formatting, key names, length bounds, edge-case handling, and refusal/adversarial guards explicit.\n"
+            "- Write refined_prompt in plain text with no markdown emphasis (do not use ** or ***).\n"
             "- Preserve the prompt's language (if Arabic, write the refined_prompt in Arabic).\n"
             "- Return JSON with keys: refined_prompt (string), changes_made (list of concise strings), "
             "targeted_failure (concise summary of the primary failure addressed)."

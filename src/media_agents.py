@@ -7,9 +7,11 @@ import json
 from src.agents import AnalyzerValidationError
 from src.config import AppConfig
 from src.llm import LLMClient
+from src.media_formatter import reconcile_media_assumptions
 from src.schemas import (
     ArchitectMutation,
     ArchitectPayload,
+    GeneratorProfileId,
     LLMUsage,
     MediaAnalysisPayload,
     MediaAnalysisResult,
@@ -51,6 +53,10 @@ class MediaAnalyzerAgent:
             "- subject, action, setting, style, lighting, camera_shot, mood, aspect_ratio (e.g., '16:9', '1:1', '4:5')."
             f"{video_extra}\n"
             "- forbidden_words: 0-5 vague buzzwords or unwanted elements to prohibit.\n"
+            "- assumptions: split what the user wrote vs what you inferred:\n"
+            '  * source="user": details explicitly present in <raw_idea> (e.g. key="details", value="dog, beach", source="user").\n'
+            '  * source="added": inferred enrichments not in <raw_idea> (e.g. key="breed", value="golden retriever", source="added"; plus added style/lighting/camera/aspect_ratio). '
+            'Never mark an inferred detail as source="user".\n'
             f"- rubric: EXACTLY {self.config.required_rubric_count} binary pass/fail criteria (IDs C1..C5) "
             "evaluating the quality, visual clarity, structure, and consistency of the WRITTEN PROMPT itself."
         )
@@ -96,8 +102,10 @@ class MediaAnalyzerAgent:
                     "MediaAnalyzer output failed validation after re-ask: " + "; ".join(errors)
                 )
 
+        grounded_assumptions = reconcile_media_assumptions(raw_idea, payload, mode)
+        grounded_payload = payload.model_copy(update={"assumptions": grounded_assumptions})
         return MediaAnalysisResult(
-            **payload.model_dump(),
+            **grounded_payload.model_dump(),
             mode=mode,
             model_used=model_used,
             usage=total_usage,
@@ -154,9 +162,16 @@ class MediaArchitectAgent:
         current_best_prompt: str,
         analysis: MediaAnalysisResult,
         evaluation: MediaPromptEvaluation,
+        target_generator: GeneratorProfileId = "generic",
     ) -> ArchitectMutation:
         """Rewrite a media prompt to address failed deterministic checks and rubric items."""
         failure_report = _build_media_failure_report(analysis, evaluation)
+        profile = self.config.get_media_profile(target_generator)
+        profile_note = (
+            f"Target formatting preference: {profile.label} — {profile.formatting_rules}\n"
+            if target_generator != "generic"
+            else ""
+        )
         if analysis.mode == "video":
             template_guide = (
                 "Required section headings (each on its own line):\n"
@@ -171,8 +186,8 @@ class MediaArchitectAgent:
                 "Shot 1 (...s): ...\n"
                 "Shot 2 (...s): ...\n"
                 "Shot 3 (...s): ... (include 3 to 5 shots total)\n"
-                "Constraints: Aspect ratio <aspect_ratio>, ... \n"
-                "Negative: <elements to exclude — never repeat excluded positive terms in positive body>\n"
+                "Constraints: Aspect ratio <aspect_ratio>, positive framing cues ONLY (no exclusions here)\n"
+                "Negative: <elements to exclude — NEVER place 'no people', 'no text', or negative words in positive lines above>\n"
                 f"Keep total prompt length between {self.config.media_video_min_words} and "
                 f"{self.config.media_video_max_words} words."
             )
@@ -184,8 +199,8 @@ class MediaArchitectAgent:
                 "Style: ...\n"
                 "Lighting: ...\n"
                 "Camera: ...\n"
-                "Constraints: Aspect ratio <aspect_ratio>, ...\n"
-                "Negative: <elements to exclude — never contradict positive body>\n"
+                "Constraints: Aspect ratio <aspect_ratio>, positive composition cues ONLY (no exclusions here)\n"
+                "Negative: <elements to exclude — NEVER place 'no people', 'no text', or negative words in positive lines above>\n"
                 f"Keep total prompt length between {self.config.media_min_words} and "
                 f"{self.config.media_image_max_words} words."
             )
@@ -193,7 +208,9 @@ class MediaArchitectAgent:
         system_prompt = (
             f"You are Prompalex's {analysis.mode.upper()} Prompt Architect.\n"
             "Rewrite the prompt to fix EVERY deterministic failure and failed rubric criterion in the report.\n"
+            f"{profile_note}"
             f"{template_guide}\n\n"
+            "Write refined_prompt in plain text with no markdown emphasis (do not use ** or ***).\n"
             "Return strictly valid JSON with keys: refined_prompt, changes_made (list of strings), targeted_failure."
         )
         user_prompt = (

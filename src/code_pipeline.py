@@ -69,6 +69,7 @@ class CodePrompalexPipeline:
         model_used: str | None = None,
         tokens: int = 0,
         latency_ms: float | None = None,
+        data: dict[str, object] | None = None,
     ) -> None:
         event = TraceEvent(
             timestamp=datetime.now(UTC).isoformat(),
@@ -80,6 +81,7 @@ class CodePrompalexPipeline:
             model_used=model_used,
             tokens=tokens,
             latency_ms=latency_ms,
+            data=data or {},
         )
         events.append(event)
         if callback is not None:
@@ -320,6 +322,11 @@ class CodePrompalexPipeline:
                 model_used=", ".join(models_used.get("executor", [])),
                 tokens=base_eval.total_tokens,
                 latency_ms=base_eval.total_latency_ms,
+                data={
+                    "executor_model": ", ".join(models_used.get("executor", [])),
+                    "executor_tokens": base_eval.total_tokens,
+                    "executor_latency_ms": round(base_eval.total_latency_ms, 2),
+                },
             )
 
             self.cache.save_code_checkpoint(
@@ -475,6 +482,11 @@ class CodePrompalexPipeline:
                 model_used=", ".join(models_used.get("executor", [])),
                 tokens=iter_tokens,
                 latency_ms=cand_eval.total_latency_ms,
+                data={
+                    "executor_model": ", ".join(models_used.get("executor", [])),
+                    "executor_tokens": cand_eval.total_tokens,
+                    "executor_latency_ms": round(cand_eval.total_latency_ms, 2),
+                },
             )
 
             self.cache.save_code_checkpoint(
@@ -566,8 +578,14 @@ class CodePrompalexPipeline:
                 f"best {holdout_best_eval.mean_score:.1f} ({holdout_gain:+.1f})"
             ),
             score=holdout_best_eval.mean_score,
+            model_used=", ".join(models_used.get("executor", [])),
             tokens=holdout_tokens,
             latency_ms=holdout_latency,
+            data={
+                "executor_model": ", ".join(models_used.get("executor", [])),
+                "executor_tokens": holdout_tokens,
+                "executor_latency_ms": round(holdout_latency, 2),
+            },
         )
 
         analyzer_tokens = (

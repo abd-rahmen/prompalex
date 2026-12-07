@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 from src.config import AppConfig
 from src.schemas import (
@@ -13,6 +14,7 @@ from src.schemas import (
     CodeAnalysisResult,
     CodeOptimizationResult,
     CodeRunCheckpoint,
+    GeneratorProfileId,
     MediaAnalysisResult,
     MediaMode,
     MediaOptimizationResult,
@@ -23,14 +25,22 @@ from src.schemas import (
 )
 
 
-def compute_cache_key(raw_prompt: str, config: AppConfig, mode: RunMode = "text") -> str:
-    """Compute sha256(mode + raw_prompt + models (incl. image_model) + config_version)."""
-    payload = {
+def compute_cache_key(
+    raw_prompt: str,
+    config: AppConfig,
+    mode: RunMode = "text",
+    *,
+    target_generator: GeneratorProfileId = "generic",
+) -> str:
+    """Compute sha256(mode + raw_prompt + models + generator(when non-generic) + config_version)."""
+    payload: dict[str, Any] = {
         "mode": mode,
         "raw_prompt": raw_prompt.strip(),
         "models": config.model_signature(),
         "config_version": config.config_version,
     }
+    if mode in ("image", "video") and target_generator != "generic":
+        payload["target_generator"] = target_generator
     serialized = json.dumps(payload, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 

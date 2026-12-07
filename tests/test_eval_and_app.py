@@ -68,7 +68,7 @@ async def test_streamlit_apptest_loads_cached_run_and_renders_dashboard(tmp_path
     assert not at.exception
 
     # Click "Load cached run" button
-    load_btns = [b for b in at.button if b.label == "Load cached run"]
+    load_btns = [b for b in at.button if b.label == "Load saved example"]
     assert len(load_btns) == 1
     load_btns[0].click().run(timeout=15)
     assert not at.exception
@@ -100,7 +100,7 @@ async def test_load_cached_run_works_with_network_disabled(tmp_path, monkeypatch
     at.run(timeout=15)
     assert not at.exception
 
-    load_btn = next(b for b in at.button if b.label == "Load cached run")
+    load_btn = next(b for b in at.button if b.label == "Load saved example")
     load_btn.click().run(timeout=15)
     assert not at.exception
     assert any("Final Optimized Prompt" in s.value for s in at.subheader)

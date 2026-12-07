@@ -54,21 +54,34 @@ def load_export_bundle(raw_json: str) -> ExportBundle:
 
 
 def build_media_export_bundle(result: MediaOptimizationResult) -> MediaExportBundle:
-    """Package media rubric, spec, prompt, and Tier 1/2 scores into a portable bundle."""
+    """Package media rubric, spec, structured prompt, variants, checks, and scores."""
+    from src.config import load_config
+    from src.media_formatter import hydrate_media_result_view
+
+    hydrated = hydrate_media_result_view(result, load_config())
+    balanced_checks = next(
+        (v.checks for v in hydrated.variants if v.level == hydrated.selected_variant),
+        hydrated.variants[0].checks if hydrated.variants else [],
+    )
     return MediaExportBundle(
         exported_at=datetime.now(UTC).isoformat(),
-        mode=result.mode,
-        raw_idea=result.raw_idea,
-        best_prompt=result.best_prompt,
-        analysis=result.analysis,
-        baseline_score=result.baseline_score,
-        best_score=result.best_score,
-        tier1_label=result.tier1_label,
-        video_label=result.video_label,
-        tier2_report=result.tier2_report,
-        independence_degraded=result.independence_degraded,
-        models_used=result.models_used,
-        stop_reason=result.stop_reason,
+        mode=hydrated.mode,
+        target_generator=hydrated.target_generator,
+        raw_idea=hydrated.raw_idea,
+        best_prompt=hydrated.best_prompt,
+        analysis=hydrated.analysis,
+        assumptions=hydrated.assumptions,
+        structured_prompt=hydrated.structured_prompt,
+        variants=hydrated.variants,
+        deterministic_checks=balanced_checks,
+        baseline_score=hydrated.baseline_score,
+        best_score=hydrated.best_score,
+        tier1_label=hydrated.tier1_label,
+        video_label=hydrated.video_label,
+        tier2_report=hydrated.tier2_report,
+        independence_degraded=hydrated.independence_degraded,
+        models_used=hydrated.models_used,
+        stop_reason=hydrated.stop_reason,
     )
 
 

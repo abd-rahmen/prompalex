@@ -1,4 +1,4 @@
-"""Prompalex Streamlit UI entrypoint: editorial single-column prompt optimizer."""
+"""Prompalex Streamlit UI entrypoint: wide left-sidebar workspace with result-first layout."""
 
 from __future__ import annotations
 
@@ -15,28 +15,35 @@ from src.cache import DiskCache, compute_cache_key
 from src.code_pipeline import CodePrompalexPipeline
 from src.config import AppConfig, load_config
 from src.export import load_export_bundle, rerun_export_bundle
+from src.history import (
+    HistoryStore,
+    SecretDetectedInPromptError,
+    get_history_store,
+)
 from src.llm import MultiProviderLLMClient
+from src.media_formatter import regenerate_media_from_assumptions
 from src.media_pipeline import MediaPrompalexPipeline
 from src.pipeline import PrompalexPipeline
-from src.presets import load_ui_presets
 from src.schemas import (
     CodeOptimizationResult,
+    GeneratorProfileId,
     MediaOptimizationResult,
     OptimizationResult,
     RunMode,
     TraceEvent,
 )
-from src.ui.details import render_details
 from src.ui.footer import render_footer
 from src.ui.header import render_header
+from src.ui.history_panel import render_history_panel
 from src.ui.i18n import UILang, t
-from src.ui.input_panel import render_input_panel
+from src.ui.input_panel import InputActions, render_input_panel
 from src.ui.result import (
     pick_adversarial_proof as _pick_adversarial_proof,
 )
 from src.ui.result import (
     render_result,
 )
+from src.ui.sidebar import render_sidebar
 from src.ui.timeline import format_friendly_error, render_timeline_html
 
 __all__ = ["_pick_adversarial_proof", "main"]
@@ -46,8 +53,8 @@ _FAVICON_PATH = Path(__file__).resolve().parent / "src" / "ui" / "assets" / "fav
 st.set_page_config(
     page_title="Prompalex",
     page_icon=str(_FAVICON_PATH) if _FAVICON_PATH.exists() else None,
-    layout="centered",
-    initial_sidebar_state="collapsed",
+    layout="wide",
+    initial_sidebar_state="expanded",
 )
 
 
@@ -59,6 +66,7 @@ def _run_with_live_trace(
     verify_with_generation: bool = False,
     preview_shot1_keyframe: bool = False,
     use_docker: bool = False,
+    target_generator: GeneratorProfileId = "generic",
     lang: UILang = "en",
 ) -> OptimizationResult | MediaOptimizationResult | CodeOptimizationResult:
     """Execute Text, Media, or Code pipeline while streaming a vertical TraceEvent timeline."""
@@ -88,6 +96,7 @@ def _run_with_live_trace(
                     media_pipeline.run(
                         raw_input,
                         mode=mode,
+                        target_generator=target_generator,
                         verify_with_generation=verify_with_generation,
                         preview_shot1_keyframe=preview_shot1_keyframe,
                         on_trace=_on_trace,
@@ -153,16 +162,26 @@ def _handle_load_cached(
     raw_prompt: str,
     config: AppConfig,
     cache: DiskCache,
+    target_generator: GeneratorProfileId = "generic",
 ) -> None:
     cleaned = raw_prompt.strip()
-    cache_key = compute_cache_key(cleaned, config, mode=active_mode) if cleaned else ""
+    cache_key = (
+        compute_cache_key(
+            cleaned,
+            config,
+            mode=active_mode,
+            target_generator=target_generator,
+        )
+        if cleaned
+        else ""
+    )
 
     if active_mode == "text":
         cached: Any = cache.get_run(cache_key) if cache_key else None
         if cached is not None:
             st.session_state["active_result"] = cached
             st.session_state["loaded_from_cache"] = True
-            return
+            st.rerun()
         available = cache.list_runs()
         if available:
             st.session_state["active_result"] = available[0]
@@ -175,7 +194,7 @@ def _handle_load_cached(
         if cached is not None:
             st.session_state["active_result"] = cached
             st.session_state["loaded_from_cache"] = True
-            return
+            st.rerun()
         available_code = cache.list_code_runs()
         if available_code:
             st.session_state["active_result"] = available_code[0]
@@ -185,34 +204,52 @@ def _handle_load_cached(
         st.warning("No cached Code runs found in `cache/runs/`.")
     else:
         cached = cache.get_media_run(cache_key) if cache_key else None
+        if cached is None and cleaned and target_generator != "generic":
+            generic_key = compute_cache_key(cleaned, config, mode=active_mode)
+            base_cached = cache.get_media_run(generic_key)
+            if base_cached is not None:
+                cached = regenerate_media_from_assumptions(
+                    base_cached,
+                    base_cached.assumptions,
+                    config,
+                    target_generator=target_generator,
+                )
         if cached is not None:
             st.session_state["active_result"] = cached
             st.session_state["loaded_from_cache"] = True
-            return
+            st.rerun()
         available_media = cache.list_media_runs(mode=active_mode)
         if available_media:
-            st.session_state["active_result"] = available_media[0]
+            loaded_media = available_media[0]
+            if target_generator != loaded_media.target_generator:
+                loaded_media = regenerate_media_from_assumptions(
+                    loaded_media,
+                    loaded_media.assumptions,
+                    config,
+                    target_generator=target_generator,
+                )
+            st.session_state["active_result"] = loaded_media
             st.session_state["loaded_from_cache"] = True
-            st.session_state["pending_prompt_input"] = available_media[0].raw_idea
+            st.session_state["pending_prompt_input"] = loaded_media.raw_idea
             st.rerun()
         st.warning(f"No cached {active_mode.title()} runs found in `cache/runs/`.")
 
 
-def main() -> None:
-    """Render the single-column editorial Prompalex UI."""
-    config = load_config()
-    cache = DiskCache(config)
-
-    active_mode, _mode_display, lang, theme_choice = render_header()
-    presets = load_ui_presets(mode=active_mode)
-    actions = render_input_panel(active_mode=active_mode, presets=presets, lang=lang)
-
+def _process_input_actions(
+    actions: InputActions,
+    *,
+    config: AppConfig,
+    cache: DiskCache,
+    history_store: HistoryStore,
+    lang: UILang,
+) -> None:
     if actions.load_clicked:
         _handle_load_cached(
-            active_mode=active_mode,
+            active_mode=actions.active_mode,
             raw_prompt=actions.raw_prompt,
             config=config,
             cache=cache,
+            target_generator=actions.target_generator,
         )
 
     if actions.run_clicked:
@@ -220,7 +257,7 @@ def main() -> None:
         if missing:
             st.error(
                 f"Missing required API key(s) in `.env`: {', '.join(missing)}. "
-                "Add them to `.env` (see `.env.example`) or click `Load cached run`."
+                "Add them to `.env` (see `.env.example`) or click `Load saved example`."
             )
         elif not actions.raw_prompt.strip():
             st.warning("Please enter a prompt before optimizing.")
@@ -232,16 +269,24 @@ def main() -> None:
         else:
             try:
                 result = _run_with_live_trace(
-                    mode=active_mode,
+                    mode=actions.active_mode,
                     raw_input=actions.raw_prompt,
                     config=config,
                     verify_with_generation=actions.verify_with_generation,
                     preview_shot1_keyframe=actions.preview_shot1_keyframe,
                     use_docker=actions.use_docker,
+                    target_generator=actions.target_generator,
                     lang=lang,
                 )
                 st.session_state["active_result"] = result
                 st.session_state["loaded_from_cache"] = False
+                try:
+                    saved_rec = history_store.save_result(result, is_cached_demo=False)
+                    st.session_state["active_history_run_id"] = saved_rec.run_id
+                    st.session_state.pop("history_save_warning", None)
+                except SecretDetectedInPromptError as sec_err:
+                    st.session_state["history_save_warning"] = str(sec_err)
+                st.rerun()
             except Exception as exc:  # noqa: BLE001 - friendly message without stack trace
                 st.error(format_friendly_error(exc, lang))
 
@@ -264,24 +309,97 @@ def main() -> None:
             except Exception as exc:  # noqa: BLE001
                 st.error(format_friendly_error(exc, lang))
 
+
+def main() -> None:
+    """Render wide two-column editorial Prompalex UI with left sidebar and result-first flow."""
+    config = load_config()
+    cache = DiskCache(config)
+    history_store = get_history_store(config, st.session_state)
+
+    active_mode, lang, theme_choice, ui_view = render_sidebar(history_store=history_store)
+
+    if ui_view == "History":
+        render_header(lang=lang, show_subtitle=False, title_key="page_title_history")
+        render_history_panel(
+            store=history_store,
+            config=config,
+            lang=lang,
+            theme_choice=theme_choice,
+        )
+        render_footer(None, lang=lang, repo_url=config.repo_url)
+        return
+
     active = st.session_state.get("active_result")
     loaded_from_cache = bool(st.session_state.get("loaded_from_cache", False))
+    has_result = isinstance(
+        active, (OptimizationResult, MediaOptimizationResult, CodeOptimizationResult)
+    )
 
-    if isinstance(active, (OptimizationResult, MediaOptimizationResult, CodeOptimizationResult)):
-        render_result(active, loaded_from_cache=loaded_from_cache, lang=lang, theme=theme_choice)
-        render_details(active, lang=lang)
+    if has_result:
+        render_result(
+            active,
+            loaded_from_cache=loaded_from_cache,
+            lang=lang,
+            theme=theme_choice,
+            config=config,
+            target_generator=st.session_state.get("media_target_generator"),
+            include_details=True,
+        )
+
+        save_warning = st.session_state.get("history_save_warning")
+        if isinstance(save_warning, str) and save_warning:
+            st.warning(save_warning)
+
+        if loaded_from_cache and st.button(
+            t(lang, "bookmark_demo_btn"),
+            key=f"bookmark_demo_{active.run_id}",
+            type="secondary",
+        ):
+            try:
+                history_store.save_result(active, is_cached_demo=True)
+                st.info(
+                    "Saved to History as a cached demo."
+                    if lang == "en"
+                    else "تم حفظ المثال في السجل كمثال مخبّأ."
+                )
+            except SecretDetectedInPromptError as sec_err:
+                st.warning(str(sec_err))
+
+        with st.expander(t(lang, "edit_prompt_expander"), expanded=False):
+            actions = render_input_panel(
+                active_mode=active_mode,
+                lang=lang,
+                config=config,
+                show_empty_note=False,
+            )
+            _process_input_actions(
+                actions,
+                config=config,
+                cache=cache,
+                history_store=history_store,
+                lang=lang,
+            )
     else:
-        st.html(
-            f'<div class="pp-empty-note">'
-            f"<strong>{t(lang, 'empty_title')}</strong> — {t(lang, 'empty_body')}"
-            f"</div>"
+        render_header(lang=lang, show_subtitle=True, title_key="page_title_optimize")
+        actions = render_input_panel(
+            active_mode=active_mode,
+            lang=lang,
+            config=config,
+            show_empty_note=True,
+            history_store=history_store,
+        )
+        _process_input_actions(
+            actions,
+            config=config,
+            cache=cache,
+            history_store=history_store,
+            lang=lang,
         )
 
     render_footer(
-        active
-        if isinstance(active, (OptimizationResult, MediaOptimizationResult, CodeOptimizationResult))
-        else None,
+        active if has_result else None,
         lang=lang,
+        repo_url=config.repo_url,
     )
 
 

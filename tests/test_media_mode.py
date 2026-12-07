@@ -345,3 +345,287 @@ async def test_ui_modes_render_toggles_and_labels(tmp_path, monkeypatch):
     at.radio[1].set_value("Video").run(timeout=15)
     assert not at.exception
     assert any("Video output is not generated or verified." in i.value for i in at.info)
+
+
+async def test_assumptions_split_prevents_added_details_labeled_as_user(tmp_path):
+    cfg = make_test_config(tmp_path)
+    payload = make_valid_media_analysis_payload(video=False)
+    # Intentionally mislabel an inferred detail ("golden retriever") as source="user"
+    from src.schemas import MediaAssumption
+
+    payload.subject = "golden retriever dog"
+    payload.setting = "sunny beach"
+    payload.assumptions = [
+        MediaAssumption(key="details", value="dog, beach", source="user"),
+        MediaAssumption(key="breed", value="golden retriever", source="user"),
+        MediaAssumption(key="lighting", value="soft golden hour", source="added"),
+    ]
+
+    mock = MockLLMClient(media_analyzer_handler=lambda _s, _u, _i: payload)
+    res = await MediaAnalyzerAgent(mock, cfg).analyze("a dog walking in beach", "image")
+
+    by_key = {a.key: a for a in res.assumptions}
+    assert by_key["details"].source == "user"
+    assert by_key["breed"].source == "added"  # Must never claim user asked for golden retriever!
+    assert by_key["lighting"].source == "added"
+    assert all(
+        a.source == "added"
+        for a in res.assumptions
+        if "golden retriever" in a.value or "35mm" in a.value
+    )
+
+
+async def test_edited_assumption_regenerates_prompt_variants_and_checks(tmp_path):
+    from src.media_formatter import regenerate_media_from_assumptions
+    from src.schemas import MediaAssumption
+
+    cfg = make_test_config(tmp_path)
+    payload = make_valid_media_analysis_payload(video=False)
+    payload.subject = "dog"
+    payload.setting = "sandy beach"
+    payload.assumptions = [
+        MediaAssumption(key="details", value="dog, beach", source="user"),
+        MediaAssumption(key="breed", value="golden retriever", source="added"),
+        MediaAssumption(key="aspect_ratio", value="16:9", source="added"),
+    ]
+    mock = MockLLMClient(media_analyzer_handler=lambda _s, _u, _i: payload)
+    res = await MediaPrompalexPipeline(mock, cfg).run("a dog walking in beach", mode="image")
+
+    assert res.structured_prompt is not None
+    assert "golden retriever" in res.structured_prompt.main_prompt
+
+    edited = [
+        (
+            MediaAssumption(key="breed", value="border collie", source="added")
+            if a.key == "breed"
+            else MediaAssumption(key="aspect_ratio", value="4:5", source="added")
+            if a.key == "aspect_ratio"
+            else a
+        )
+        for a in res.assumptions
+    ]
+    regen = regenerate_media_from_assumptions(res, edited, cfg)
+    assert regen.structured_prompt is not None
+    assert "border collie" in regen.structured_prompt.main_prompt
+    assert "golden retriever" not in regen.structured_prompt.main_prompt
+    assert regen.structured_prompt.settings.aspect_ratio == "4:5"
+    assert len(regen.variants) == 3
+    assert all(v.all_checks_passed for v in regen.variants)
+    assert regen.tier2_report.status == "not_run"
+
+
+def test_contradiction_detection_aspect_framing_and_negative_separation(tmp_path):
+    from src.media_formatter import build_media_variants_and_structured
+    from src.schemas import MediaSettings
+    from src.validators import evaluate_media_structured_checks
+
+    cfg = make_test_config(tmp_path)
+    analysis = make_valid_media_analysis_payload(video=False)
+
+    # 16:9 + vertical shot contradiction must fail
+    checks_clash, _ = evaluate_media_structured_checks(
+        main_prompt="A cat in space, deep starfield, digital illustration, rim light, vertical shot 35mm.",
+        negative_prompt="watermark, blurry",
+        settings=MediaSettings(aspect_ratio="16:9", generator_profile="generic"),
+        analysis=analysis,
+        mode="image",
+        config=cfg,
+    )
+    clash_map = {c.check_id: c for c in checks_clash}
+    assert clash_map["no_contradictions"].passed is False
+    assert "16:9" in clash_map["no_contradictions"].reason
+
+    # Negative terms / 'no people' inside main_prompt must fail negative_not_in_main
+    checks_neg, _ = evaluate_media_structured_checks(
+        main_prompt="Orange tabby cat in deep starfield, digital illustration, rim light, 35mm, no people, blurry.",
+        negative_prompt="people, blurry, watermark",
+        settings=MediaSettings(aspect_ratio="16:9", generator_profile="generic"),
+        analysis=analysis,
+        mode="image",
+        config=cfg,
+    )
+    neg_map = {c.check_id: c for c in checks_neg}
+    assert neg_map["negative_not_in_main"].passed is False
+
+    # Formatter keeps 'no people / no text' out of main_prompt and cleanly in negative_prompt
+    prompt_with_no = (
+        "Subject: An orange cat floating.\n"
+        "Scene: Starfield.\n"
+        "Style: Digital art.\n"
+        "Lighting: Rim light.\n"
+        "Camera: 35mm.\n"
+        "Constraints: Aspect ratio 16:9, no people, no text.\n"
+        "Negative: blurry, watermark."
+    )
+    structured, variants = build_media_variants_and_structured(
+        raw_idea="a cat in space",
+        best_prompt=prompt_with_no,
+        analysis=analysis,
+        mode="image",
+        config=cfg,
+    )
+    assert "no people" not in structured.main_prompt.lower()
+    assert "no text" not in structured.main_prompt.lower()
+    assert "people" in structured.negative_prompt.lower()
+    assert "text" in structured.negative_prompt.lower()
+    assert all(v.all_checks_passed for v in variants)
+
+
+async def test_each_generator_profile_formatting_and_3_variants_pass_checks(tmp_path):
+    cfg = make_test_config(tmp_path)
+
+    # Image profiles: Generic, Midjourney, DALL-E, Stable Diffusion
+    for prof_id in ("generic", "midjourney", "dalle", "stable_diffusion"):
+        res = await MediaPrompalexPipeline(MockLLMClient(), cfg).run(
+            "a cat in space",
+            mode="image",
+            target_generator=prof_id,  # type: ignore[arg-type]
+        )
+        assert res.target_generator == prof_id
+        assert len(res.variants) == 3
+        assert [v.level for v in res.variants] == ["minimal", "balanced", "detailed"]
+        assert all(v.all_checks_passed for v in res.variants), (
+            f"Variant failed checks for {prof_id}: {res.variants}"
+        )
+        assert res.structured_prompt is not None
+        assert res.structured_prompt.negative_prompt
+
+        balanced = res.variants[1].main_prompt
+        if prof_id == "midjourney":
+            assert "--ar 16:9" in balanced
+        elif prof_id == "stable_diffusion":
+            assert ":1.2)" in balanced
+        elif prof_id == "dalle":
+            assert "--ar" not in balanced
+            assert ":1.2)" not in balanced
+        elif prof_id == "generic":
+            assert "Subject:" in balanced
+
+    # Video profile: Veo / Runway-style
+    vid_res = await MediaPrompalexPipeline(MockLLMClient(), cfg).run(
+        "an astronaut discovering a glowing flower",
+        mode="video",
+        target_generator="veo_runway",
+    )
+    assert vid_res.target_generator == "veo_runway"
+    assert len(vid_res.variants) == 3
+    assert all(v.all_checks_passed for v in vid_res.variants)
+    assert "Shot 1" in vid_res.variants[1].main_prompt
+    assert vid_res.structured_prompt is not None
+    assert vid_res.structured_prompt.settings.duration == "8s"
+
+
+async def test_ui_media_all_presets_arabic_rtl_regenerate_and_offline_cached_run(
+    tmp_path, monkeypatch
+):
+    from pathlib import Path
+    import socket
+
+    from src.cache import DiskCache
+    from src.media_formatter import hydrate_media_result_view
+    from src.presets import load_ui_presets
+
+    cfg = make_test_config(tmp_path)
+    img_presets = load_ui_presets(mode="image")
+    vid_presets = load_ui_presets(mode="video")
+    assert len(img_presets) == 3
+    assert len(vid_presets) == 3
+
+    # Pre-populate cache cleanly for all 6 presets + 1 Arabic prompt + 1 Tier 2 completed + 1 blocked run
+    for preset in img_presets:
+        await MediaPrompalexPipeline(MockLLMClient(), cfg).run(preset["raw_prompt"], mode="image")
+    for preset in vid_presets:
+        await MediaPrompalexPipeline(MockLLMClient(), cfg).run(preset["raw_prompt"], mode="video")
+
+    arabic_idea = "قطة ترتدي خوذة فضاء تطفو بهدوء فوق كوكب الأرض"
+    await MediaPrompalexPipeline(MockLLMClient(), cfg).run(arabic_idea, mode="image")
+
+    # Save a Tier 2 completed image run (4 images) and a Tier 2 blocked image run
+    t2_completed = await MediaPrompalexPipeline(MockLLMClient(), cfg).run(
+        "a cat in space", mode="image", verify_with_generation=True
+    )
+    assert t2_completed.tier2_report.generations_succeeded == 4
+
+    def blocked_img(_model: str, _prompt: str, _idx: int) -> ImageGenerationResponse:
+        raise ImageGenerationBlockedError("Safety filter blocked (IMAGE_SAFETY)")
+
+    blocked_res = await MediaPrompalexPipeline(MockLLMClient(image_handler=blocked_img), cfg).run(
+        "a dramatic dragon scene", mode="image", verify_with_generation=True
+    )
+    DiskCache(cfg).save_media_run(blocked_res)
+
+    # Confirm real stored repo runs hydrate cleanly without errors
+    from src.config import load_config
+
+    repo_cfg = load_config()
+    repo_img_runs = DiskCache(repo_cfg).list_media_runs(mode="image")
+    for stored in repo_img_runs:
+        hydrated = hydrate_media_result_view(stored, repo_cfg)
+        assert hydrated.assumptions
+        assert hydrated.structured_prompt is not None
+        assert len(hydrated.variants) == 3
+
+    # Disable network strictly for offline AppTest verification
+    def _deny_network(*args, **kwargs):
+        raise OSError("Network disabled for offline verification")
+
+    monkeypatch.setattr(socket, "create_connection", _deny_network)
+    monkeypatch.setenv("PROMPALEX_CACHE_DIR", str(cfg.cache_dir))
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    app_path = Path(__file__).resolve().parent.parent / "app.py"
+    at = AppTest.from_file(str(app_path)).run(timeout=15)
+    assert not at.exception
+
+    # Switch to Media -> test all 3 Image presets offline via Load cached run
+    at.radio[0].set_value("Media").run(timeout=15)
+    assert not at.exception
+    for preset in img_presets:
+        p_btn = next(b for b in at.button if b.label == preset["title"])
+        p_btn.click().run(timeout=15)
+        next(b for b in at.button if b.label == "Load saved example").click().run(timeout=15)
+        assert not at.exception
+        assert any("Assumptions" in s.value for s in at.subheader)
+        assert any("Tier 1 Prompt Checks" in s.value for s in at.subheader)
+        assert any("Structured Prompt Output" in s.value for s in at.subheader)
+
+    # Test Tier 2 completed disclosure & evidence rendering on Cat in Space (re-save completed run)
+    DiskCache(cfg).save_media_run(t2_completed)
+    next(b for b in at.button if b.label == img_presets[0]["title"]).click().run(timeout=15)
+    next(b for b in at.button if b.label == "Load saved example").click().run(timeout=15)
+    assert not at.exception
+    assert any("4 images, judged by a vision model" in c.value for c in at.caption)
+
+    # Edit an assumption and click Regenerate
+    at.text_input[0].set_value("edited sunlit golden coast").run(timeout=15)
+    next(b for b in at.button if b.label == "Regenerate").click().run(timeout=15)
+    assert not at.exception
+    assert any("edited sunlit golden coast" in c.value for c in at.code)
+
+    # Test Video mode & all 3 Video presets offline
+    at.radio[1].set_value("Video").run(timeout=15)
+    for preset in vid_presets:
+        p_btn = next(b for b in at.button if b.label == preset["title"])
+        p_btn.click().run(timeout=15)
+        next(b for b in at.button if b.label == "Load saved example").click().run(timeout=15)
+        assert not at.exception
+        assert any("Assumptions" in s.value for s in at.subheader)
+
+    # Test Arabic UI + Arabic Media prompt offline
+    lang_ctrl = next(s for s in at.segmented_control if s.label == "Language")
+    lang_ctrl.set_value("العربية").run(timeout=15)
+    at.radio[1].set_value("Image").run(timeout=15)
+    at.text_area[0].set_value(arabic_idea).run(timeout=15)
+    next(b for b in at.button if b.label == "Load saved example").click().run(timeout=15)
+    assert not at.exception
+    assert any("الافتراضات" in s.value for s in at.subheader)
+    assert any("صيغ الأمر" in s.value for s in at.subheader)
+
+    # Test blocked Tier 2 run renders cleanly offline without crash
+    lang_ctrl = next(s for s in at.segmented_control if s.label == "Language")
+    lang_ctrl.set_value("English").run(timeout=15)
+    at.text_area[0].set_value("a dramatic dragon scene").run(timeout=15)
+    next(b for b in at.button if b.label == "Load saved example").click().run(timeout=15)
+    assert not at.exception
+    assert any("Tier 1 Prompt Checks" in s.value for s in at.subheader)

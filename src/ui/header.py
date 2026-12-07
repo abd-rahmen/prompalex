@@ -1,4 +1,4 @@
-"""Header component: stylesheet loader, theme/RTL markers, title, language, and mode switcher."""
+"""Header helpers: stylesheet loader, theme/RTL markers, logo helpers, and minimal top subtitle."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from typing import Literal
 import streamlit as st
 
 from src.schemas import RunMode
-from src.ui.i18n import UILang, contains_arabic, t
+from src.ui.i18n import UILang, t
 
 ThemeChoice = Literal["Light", "Dark", "Auto"]
 
@@ -55,62 +55,21 @@ def render_markers(*, theme: ThemeChoice, rtl: bool) -> None:
         st.html("".join(markers))
 
 
-def render_header() -> tuple[RunMode, str, UILang, ThemeChoice]:
-    """Render editorial header, language toggle, and quiet segmented mode control.
-
-    Note: preserves `st.radio[0]` (`Text | Media | Code`) and `st.radio[1]`
-    (`Image | Video`) so AppTest selectors remain intact.
-    """
-    load_styles()
-
-    if "ui_theme" not in st.session_state:
-        st.session_state["ui_theme"] = "Light"
-    if "lang_selector" not in st.session_state:
-        st.session_state["lang_selector"] = "English"
-
+def render_header(
+    *,
+    lang: UILang = "en",
+    show_subtitle: bool = True,
+    title_key: str = "page_title_optimize",
+) -> tuple[RunMode, str, UILang, ThemeChoice]:
+    """Render editorial serif page heading and plain one-sentence tagline."""
     theme_choice: ThemeChoice = st.session_state.get("ui_theme", "Light")
+    st.html(f'<h1 class="pp-page-heading pp-title" dir="auto">{t(lang, title_key)}</h1>')
+    if show_subtitle:
+        st.html(f'<p class="pp-subtitle pp-prose-limit" dir="auto">{t(lang, "subtitle")}</p>')
 
-    col_title, col_lang = st.columns([4, 2])
-    with col_title:
-        st.html(
-            f'<div class="pp-brand-row">{logo_img_tags("pp-header-logo")}'
-            f'<h1 class="pp-title">Prompalex</h1></div>'
-        )
-    with col_lang:
-        selected_lang = st.segmented_control(
-            "Language",
-            options=["English", "العربية"],
-            key="lang_selector",
-            label_visibility="collapsed",
-        )
-        if selected_lang is None:
-            selected_lang = "English"
-        lang: UILang = "ar" if selected_lang == "العربية" else "en"
-
-    current_input = str(
-        st.session_state.get("pending_prompt_input") or st.session_state.get("prompt_input", "")
-    )
-    rtl_active = (lang == "ar") or contains_arabic(current_input)
-    render_markers(theme=theme_choice, rtl=rtl_active)
-
-    st.html(f'<p class="pp-subtitle" dir="auto">{t(lang, "subtitle")}</p>')
-
-    top_mode = st.radio(
-        "Mode",
-        options=["Text", "Media", "Code"],
-        horizontal=True,
-        key="mode_selector",
-        label_visibility="collapsed",
-    )
-
+    top_mode = str(st.session_state.get("mode_selector", "Text"))
     if top_mode == "Media":
-        media_kind = st.radio(
-            "Media Type",
-            options=["Image", "Video"],
-            horizontal=True,
-            key="media_kind_selector",
-            label_visibility="collapsed",
-        )
+        media_kind = str(st.session_state.get("media_kind_selector", "Image"))
         active_mode: RunMode = media_kind.lower()  # type: ignore[assignment]
         mode_display = f"Media ({media_kind})"
     else:

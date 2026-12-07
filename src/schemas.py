@@ -320,6 +320,74 @@ class RunCheckpoint(BaseModel):
 
 MediaMode = Literal["image", "video"]
 RunMode = Literal["text", "image", "video", "code"]
+GeneratorProfileId = Literal[
+    "generic",
+    "midjourney",
+    "dalle",
+    "stable_diffusion",
+    "veo_runway",
+]
+AssumptionSource = Literal["user", "added"]
+VariantLevel = Literal["minimal", "balanced", "detailed"]
+
+
+class MediaAssumption(BaseModel):
+    """Single prompt parameter tagged by whether the user stated it or Prompalex inferred it."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    key: str = Field(min_length=1)
+    value: str = Field(min_length=1)
+    source: AssumptionSource
+
+
+class MediaCheckResult(BaseModel):
+    """Deterministic Tier 1 check outcome with explicit human-readable reason."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    check_id: str
+    label: str
+    passed: bool
+    reason: str
+
+
+class MediaSettings(BaseModel):
+    """Technical and style settings separated from main_prompt."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    aspect_ratio: str = "16:9"
+    duration: str | None = None
+    style_tags: list[str] = Field(default_factory=list)
+    generator_profile: GeneratorProfileId = "generic"
+    parameters_suffix: str = ""
+
+
+class MediaStructuredPrompt(BaseModel):
+    """Structured final Media prompt split into main_prompt, negative_prompt, settings, assumptions."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    main_prompt: str
+    negative_prompt: str = ""
+    settings: MediaSettings = Field(default_factory=MediaSettings)
+    assumptions: list[MediaAssumption] = Field(default_factory=list)
+
+
+class MediaPromptVariant(BaseModel):
+    """One formatted Media prompt variant verified against Tier 1 deterministic checks."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    level: VariantLevel
+    label: str
+    main_prompt: str
+    negative_prompt: str = ""
+    settings: MediaSettings = Field(default_factory=MediaSettings)
+    checks: list[MediaCheckResult] = Field(default_factory=list)
+    all_checks_passed: bool = True
+    word_count: int = 0
 
 
 class VideoShot(BaseModel):
@@ -350,6 +418,7 @@ class MediaAnalysisPayload(BaseModel):
     camera_movement: str | None = None
     shot_list: list[VideoShot] = Field(default_factory=list)
     forbidden_words: list[str] = Field(default_factory=list)
+    assumptions: list[MediaAssumption] = Field(default_factory=list)
     rubric: list[RubricCriterion] = Field(default_factory=list)
 
     @field_validator("forbidden_words", mode="before")
@@ -381,11 +450,14 @@ class MediaDeterministicResult(BaseModel):
     passed_length: bool = True
     passed_specs: bool = True
     passed_forbidden: bool = True
+    passed_negative_separation: bool = True
     word_count: int = Field(default=0, ge=0)
     missing_elements: list[str] = Field(default_factory=list)
     contradictions: list[str] = Field(default_factory=list)
     matched_forbidden: list[str] = Field(default_factory=list)
+    repeated_negative_terms: list[str] = Field(default_factory=list)
     failed_checks: list[str] = Field(default_factory=list)
+    check_results: list[MediaCheckResult] = Field(default_factory=list)
     score: float = Field(default=0.0, ge=0.0, le=40.0)
 
 
@@ -493,6 +565,11 @@ class MediaOptimizationResult(BaseModel):
     cache_key: str
     raw_idea: str
     best_prompt: str
+    target_generator: GeneratorProfileId = "generic"
+    assumptions: list[MediaAssumption] = Field(default_factory=list)
+    structured_prompt: MediaStructuredPrompt | None = None
+    variants: list[MediaPromptVariant] = Field(default_factory=list)
+    selected_variant: VariantLevel = "balanced"
     baseline_score: float = Field(ge=0.0, le=100.0)
     best_score: float = Field(ge=0.0, le=100.0)
     score_gain: float
@@ -521,6 +598,7 @@ class MediaRunCheckpoint(BaseModel):
     run_id: str
     mode: MediaMode
     cache_key: str
+    target_generator: GeneratorProfileId = "generic"
     raw_idea: str
     analysis: MediaAnalysisResult
     baseline_score: float = 0.0
@@ -542,9 +620,14 @@ class MediaExportBundle(BaseModel):
     schema_version: str = "1.0.0"
     exported_at: str
     mode: MediaMode
+    target_generator: GeneratorProfileId = "generic"
     raw_idea: str
     best_prompt: str
     analysis: MediaAnalysisResult
+    assumptions: list[MediaAssumption] = Field(default_factory=list)
+    structured_prompt: MediaStructuredPrompt | None = None
+    variants: list[MediaPromptVariant] = Field(default_factory=list)
+    deterministic_checks: list[MediaCheckResult] = Field(default_factory=list)
     baseline_score: float
     best_score: float
     tier1_label: str

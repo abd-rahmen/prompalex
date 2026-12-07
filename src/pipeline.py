@@ -43,6 +43,23 @@ def _record_model(models_used: dict[str, list[str]], role: str, model_id: str) -
         bucket.append(model_id)
 
 
+def _trace_eval_telemetry(
+    evals: list[CaseEvaluation],
+    judge_model: str,
+    judge_tokens: int,
+    judge_latency_ms: float,
+) -> dict[str, object]:
+    exec_models = list(dict.fromkeys(ev.executor_model for ev in evals if ev.executor_model))
+    return {
+        "executor_model": ", ".join(exec_models),
+        "executor_tokens": sum(ev.usage.total_tokens for ev in evals),
+        "executor_latency_ms": round(sum(ev.executor_latency_ms for ev in evals), 2),
+        "judge_model": judge_model,
+        "judge_tokens": judge_tokens,
+        "judge_latency_ms": round(judge_latency_ms, 2),
+    }
+
+
 def compute_overfitting_warning(train_gain: float, holdout_gain: float, config: AppConfig) -> bool:
     """Apply overfitting rule: train_gain >= 10 and holdout_gain < 0.5 * train_gain."""
     return (
@@ -283,6 +300,12 @@ class PrompalexPipeline:
                 model_used=baseline_judge.judge_model,
                 tokens=baseline_tokens,
                 latency_ms=baseline_judge.judge_latency_ms,
+                data=_trace_eval_telemetry(
+                    list(baseline_evals.values()),
+                    baseline_judge.judge_model,
+                    baseline_judge.judge_usage.total_tokens,
+                    baseline_judge.judge_latency_ms,
+                ),
             )
 
             self.cache.save_checkpoint(
@@ -446,6 +469,12 @@ class PrompalexPipeline:
                 model_used=cand_judge.judge_model,
                 tokens=iter_tokens,
                 latency_ms=cand_judge.judge_latency_ms,
+                data=_trace_eval_telemetry(
+                    list(cand_evals.values()),
+                    cand_judge.judge_model,
+                    cand_judge.judge_usage.total_tokens,
+                    cand_judge.judge_latency_ms,
+                ),
             )
 
             self.cache.save_checkpoint(
@@ -533,6 +562,25 @@ class PrompalexPipeline:
             ],
         )
 
+        holdout_eval_list = (
+            list(holdout_base_evals.values())
+            if best_prompt == cleaned_prompt
+            else [*holdout_base_evals.values(), *holdout_best_evals.values()]
+        )
+        holdout_judge_tokens = (
+            holdout_base_judge.judge_usage.total_tokens
+            if best_prompt == cleaned_prompt
+            else (
+                holdout_base_judge.judge_usage.total_tokens
+                + holdout_best_judge.judge_usage.total_tokens
+            )
+        )
+        holdout_judge_latency = (
+            holdout_base_judge.judge_latency_ms
+            if best_prompt == cleaned_prompt
+            else (holdout_base_judge.judge_latency_ms + holdout_best_judge.judge_latency_ms)
+        )
+
         await self._emit(
             trace_events,
             on_trace,
@@ -545,6 +593,16 @@ class PrompalexPipeline:
             score=best_holdout_score,
             model_used=holdout_best_judge.judge_model,
             tokens=holdout_tokens,
+            latency_ms=round(
+                sum(ev.executor_latency_ms for ev in holdout_eval_list) + holdout_judge_latency,
+                2,
+            ),
+            data=_trace_eval_telemetry(
+                holdout_eval_list,
+                holdout_best_judge.judge_model,
+                holdout_judge_tokens,
+                holdout_judge_latency,
+            ),
         )
 
         # Aggregate tokens and latencies across all steps
