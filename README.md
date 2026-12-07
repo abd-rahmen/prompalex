@@ -132,9 +132,6 @@ See [results/benchmark_text.md](results/benchmark_text.md) (including Arabic & T
 - **Python only**: Code Mode validates and runs single-file Python functions only; multi-file repositories and other languages are not supported.
 - **Sandbox is not a security boundary**: Host subprocess execution (`ast` checks, `python -I`, scrubbed env, `5s` timeout) is best-effort isolation only; untrusted code requires `--docker` ([SECURITY.md](SECURITY.md)).
 
-## Development
-
-Built with AI coding tools (Antigravity); design choices, benchmark outputs, and automated offline tests are documented in [docs/DECISIONS.md](docs/DECISIONS.md) and [results/](results/).
 
 ## Responsible Use
 
