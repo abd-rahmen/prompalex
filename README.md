@@ -134,9 +134,7 @@ See [results/benchmark_text.md](results/benchmark_text.md) (including Arabic & T
 
 ## Development
 
-Built with AI coding tools (Antigravity). Design decisions, benchmarks and tests were reviewed and verified by the author.
-
-<!-- Placeholder (author): adjust the line above to reflect what you personally reviewed and verified. -->
+Built with AI coding tools (Antigravity); design choices, benchmark outputs, and automated offline tests are documented in [docs/DECISIONS.md](docs/DECISIONS.md) and [results/](results/).
 
 ## Responsible Use
 

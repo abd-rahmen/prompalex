@@ -6,7 +6,7 @@ Prompalex creates evaluation criteria and test cases from a raw prompt, then sco
 
 Across 20 text prompts run 3 times each, the mean holdout score moved from 71.38 before optimization to 90.89 after optimization, while 4 of the 20 prompts did not improve on holdout. A manual check of 6 prompts showed that part of this gain comes from making implicit requirements explicit and keeping outputs within the 240 token limit.
 
-Code and demo: link in the first comment.
+Code: link in the first comment.
 
 ## Number Traceability Table
 

@@ -1,6 +1,6 @@
 # Post-Hoc Analysis: Prompalex Text Mode Benchmark (20 Prompts)
 
-> **Post-hoc analysis** generated on `2026-12-07 18:45 UTC`. Main benchmark results in [results/benchmark_text.md](benchmark_text.md), pre-registered criteria, and scoring code were **not** modified.
+> **Post-hoc analysis** generated on `2026-12-07 19:18 UTC`. Main benchmark results in [results/benchmark_text.md](benchmark_text.md), pre-registered criteria, and scoring code were **not** modified.
 
 ## 1. Truncation Audit (`executor_max_tokens=240`, Stored Outputs Only)
 
@@ -50,7 +50,7 @@ Counts of cases truncated by token limit (`finish_reason == "length"` or `is_emp
 
 Post-hoc re-evaluation of the stored baseline prompts (`raw_prompt`) and the exact stored optimized prompts (`best_prompt` from each benchmark run) on the **same holdout cases** with `executor_max_tokens=600`, `executor_temp=0.0`, and `judge_temp=0.0`.
 
-> **Partial Run Notice**: Stopped cleanly after `6/20` full prompts (`3` runs each) and `1/20` partial prompt (`postgres_sql_gen`, `2/3` runs) because Gemini judge `gemini-3.5-flash-lite` exhausted its `500` RPD free-tier quota (`429 RESOURCE_EXHAUSTED`, latest check `2026-12-07 18:44 UTC`: retry in `13h15m36s`). Remaining prompts are pending quota reset; aggregate numbers below cover only the `6` fully completed 3-run prompts.
+> **Partial Run Notice**: Stopped cleanly after `6/20` full prompts (`3` runs each) and `1/20` partial prompt (`postgres_sql_gen`, `2/3` runs) because Gemini judge `gemini-3.5-flash-lite` exhausted its `500` RPD free-tier quota (`429 RESOURCE_EXHAUSTED`, latest check `2026-12-07 19:17 UTC`: retry in `12h42m19s`). Remaining prompts are pending quota reset; aggregate numbers below cover only the `6` fully completed 3-run prompts.
 
 ### Aggregate Holdout Comparison — Completed Subset (`6/20` Prompts × 3 Runs)
 
