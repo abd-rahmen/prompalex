@@ -125,10 +125,10 @@ class RubricVerdict(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     criterion_id: str
-    passed: bool
     evidence_quote: str = ""
     failure_reason: str = ""
     quote_verified: bool = True
+    passed: bool
 
 
 class CaseJudgeVerdict(BaseModel):

@@ -53,12 +53,13 @@ def load_export_bundle(raw_json: str) -> ExportBundle:
     return ExportBundle.model_validate_json(raw_json)
 
 
-def build_media_export_bundle(result: MediaOptimizationResult) -> MediaExportBundle:
+def build_media_export_bundle(
+    result: MediaOptimizationResult, config: AppConfig
+) -> MediaExportBundle:
     """Package media rubric, spec, structured prompt, variants, checks, and scores."""
-    from src.config import load_config
     from src.media_formatter import hydrate_media_result_view
 
-    hydrated = hydrate_media_result_view(result, load_config())
+    hydrated = hydrate_media_result_view(result, config)
     balanced_checks = next(
         (v.checks for v in hydrated.variants if v.level == hydrated.selected_variant),
         hydrated.variants[0].checks if hydrated.variants else [],
@@ -85,9 +86,9 @@ def build_media_export_bundle(result: MediaOptimizationResult) -> MediaExportBun
     )
 
 
-def export_media_bundle_json(result: MediaOptimizationResult) -> str:
+def export_media_bundle_json(result: MediaOptimizationResult, config: AppConfig) -> str:
     """Serialize a MediaExportBundle to formatted JSON."""
-    return build_media_export_bundle(result).model_dump_json(indent=2)
+    return build_media_export_bundle(result, config).model_dump_json(indent=2)
 
 
 def build_code_export_bundle(result: CodeOptimizationResult) -> CodeExportBundle:

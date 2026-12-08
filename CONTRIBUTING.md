@@ -7,6 +7,17 @@ powershell -ExecutionPolicy Bypass -File scripts/setup.ps1
 powershell -ExecutionPolicy Bypass -File scripts/test.ps1
 ```
 
+On Linux or macOS, use:
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+python -m ruff check .
+python -m ruff format --check .
+python -m pytest -v
+```
+
 ## Guidelines
 
 1. **Tests stay offline**: Unit and UI tests use `MockLLMClient` (`tests/conftest.py`) and must run without network access or real API keys.

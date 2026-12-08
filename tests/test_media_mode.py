@@ -53,7 +53,9 @@ async def test_media_analyzer_wraps_raw_idea_and_reasks_on_invalid_video_shots(t
     good_vid = make_valid_media_analysis_payload(video=True)
 
     def handler(_sys: str, user_prompt: str, call_idx: int):
-        assert "<raw_idea>" in user_prompt and "</raw_idea>" in user_prompt
+        import json
+
+        assert json.loads(user_prompt)["raw_idea"] == "astronaut cave"
         return bad_vid if call_idx == 0 else good_vid
 
     mock = MockLLMClient(media_analyzer_handler=handler)
@@ -150,7 +152,9 @@ async def test_media_ratchet_discards_worse_mutation_and_keeps_best(tmp_path):
         )
 
     def judge_handler(_s: str, user_prompt: str, _idx: int):
-        cand = user_prompt.split("<candidate_prompt>\n", 1)[1].rsplit("\n</candidate_prompt>", 1)[0]
+        import json
+
+        cand = json.loads(user_prompt)["candidate_prompt"]
         if "Subject:" in cand and "Broken" not in cand:
             passed = [
                 True,
@@ -186,7 +190,7 @@ async def test_media_ratchet_discards_worse_mutation_and_keeps_best(tmp_path):
     assert res.best_score == 88.0
     assert res.tier2_report.enabled is False
 
-    bundle = MediaExportBundle.model_validate_json(export_media_bundle_json(res))
+    bundle = MediaExportBundle.model_validate_json(export_media_bundle_json(res, cfg))
     assert bundle.best_prompt == good_prompt
 
 
@@ -446,6 +450,17 @@ def test_contradiction_detection_aspect_framing_and_negative_separation(tmp_path
     )
     neg_map = {c.check_id: c for c in checks_neg}
     assert neg_map["negative_not_in_main"].passed is False
+
+    checks_empty_negative, _ = evaluate_media_structured_checks(
+        main_prompt="Orange tabby cat in deep starfield, digital illustration, rim light, 35mm, no people, no text.",
+        negative_prompt="",
+        settings=MediaSettings(aspect_ratio="16:9", generator_profile="generic"),
+        analysis=analysis,
+        mode="image",
+        config=cfg,
+    )
+    empty_negative_map = {c.check_id: c for c in checks_empty_negative}
+    assert empty_negative_map["negative_not_in_main"].passed is False
 
     # Formatter keeps 'no people / no text' out of main_prompt and cleanly in negative_prompt
     prompt_with_no = (

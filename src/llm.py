@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+import inspect
 import json
 import random
 import re
@@ -184,6 +185,17 @@ def _infer_provider(model: str) -> str:
     return "groq"
 
 
+def _supports_zero_thinking_budget(model: str) -> bool:
+    """Recognize Gemini model generations with explicit thinking-budget controls."""
+    normalized = model.lower().strip()
+    if normalized.startswith("models/"):
+        normalized = normalized[len("models/") :]
+    match = re.match(r"^gemini-(\d+)\.(\d+)(?:-|$)", normalized)
+    if match is None:
+        return False
+    return (int(match.group(1)), int(match.group(2))) >= (2, 5)
+
+
 def _extract_status_code(exc: Exception) -> int | None:
     if isinstance(exc, genai_errors.APIError):
         return exc.code
@@ -194,7 +206,18 @@ def _extract_status_code(exc: Exception) -> int | None:
 
 def _is_retryable_error(exc: Exception) -> tuple[bool, bool]:
     """Return (should_retry, is_rate_limit_429)."""
-    if isinstance(exc, (asyncio.TimeoutError, TimeoutError, groq.APITimeoutError)):
+    if isinstance(
+        exc,
+        (
+            asyncio.TimeoutError,
+            TimeoutError,
+            groq.APITimeoutError,
+            httpx.TimeoutException,
+            groq.APIConnectionError,
+            httpx.NetworkError,
+            ConnectionError,
+        ),
+    ):
         return True, False
     if isinstance(exc, groq.RateLimitError):
         return True, True
@@ -312,14 +335,33 @@ class MultiProviderLLMClient:
         gemini_client: genai.Client | None = None,
     ) -> None:
         self.config = config
-        self.gate = AdaptiveConcurrencyGate(
-            initial_limit=config.default_max_concurrency,
-            min_limit=config.min_concurrency,
-        )
+        self._provider_gates = {
+            provider: AdaptiveConcurrencyGate(
+                initial_limit=config.default_max_concurrency,
+                min_limit=config.min_concurrency,
+            )
+            for provider in ("groq", "gemini")
+        }
+        self.gate = self._provider_gates["groq"]
         self._groq_client = groq_client
         self._gemini_client = gemini_client
         self._thinking_unsupported_models: set[str] = set()
         self.groq_rate_limits: dict[str, dict[str, str | int]] = {}
+
+    async def aclose(self) -> None:
+        """Close instantiated provider clients, awaiting asynchronous close methods."""
+        for client in (self._groq_client, self._gemini_client):
+            if client is None:
+                continue
+            closer = getattr(client, "aclose", None) or getattr(client, "close", None)
+            if closer is None:
+                continue
+            result = closer()
+            if inspect.isawaitable(result):
+                await result
+
+    def _gate_for_model(self, model: str) -> AdaptiveConcurrencyGate:
+        return self._provider_gates[_infer_provider(model)]
 
     def _record_groq_headers(self, model: str, headers: Any) -> None:
         if headers is None:
@@ -431,7 +473,7 @@ class MultiProviderLLMClient:
         if json_mode:
             kwargs["response_format"] = {"type": "json_object"}
 
-        async with self.gate.acquire():
+        async with self._provider_gates["groq"].acquire():
             start = time.perf_counter()
             if hasattr(client.chat.completions, "with_raw_response"):
                 raw_http = await asyncio.wait_for(
@@ -509,10 +551,12 @@ class MultiProviderLLMClient:
             )
 
         use_thinking = (
-            disable_thinking and "2.5" in model and model not in self._thinking_unsupported_models
+            disable_thinking
+            and _supports_zero_thinking_budget(model)
+            and model not in self._thinking_unsupported_models
         )
 
-        async with self.gate.acquire():
+        async with self._provider_gates["gemini"].acquire():
             start = time.perf_counter()
             try:
                 raw = await _invoke(use_thinking)
@@ -584,7 +628,7 @@ class MultiProviderLLMClient:
                         break  # Try next fallback model immediately
                     should_retry, is_429 = _is_retryable_error(exc)
                     if is_429:
-                        await self.gate.shrink_on_429()
+                        await self._gate_for_model(candidate_model).shrink_on_429()
                     if should_retry and attempt < self.config.llm_max_retries:
                         await asyncio.sleep(self._backoff_delay(attempt, exc))
                         continue
@@ -597,17 +641,19 @@ class MultiProviderLLMClient:
                         raise LLMClientError(
                             f"Non-retryable LLM error on model '{candidate_model}': {exc}"
                         ) from exc
-            # Exhausted retries or model unavailable on this candidate -> try fallback if 404 or limit:0
-            if last_error is not None and not (
-                _is_model_unavailable_error(last_error) or _is_quota_zero_error(last_error)
-            ):
-                raise LLMClientError(
-                    f"LLM call failed after retries on '{candidate_model}': {last_error}"
-                ) from last_error
-
         if last_error is not None and _is_quota_zero_error(last_error):
             raise QuotaLimitZeroError(
                 f"Quota exhausted (limit: 0) across models for '{primary_model}': {last_error}"
+            ) from last_error
+        if last_error is not None and _is_network_error(last_error):
+            raise NetworkError(
+                f"Network connection failed while calling '{primary_model}'. "
+                "Check internet connectivity or use 'Load saved example'."
+            ) from last_error
+        if last_error is not None and not _is_model_unavailable_error(last_error):
+            raise LLMClientError(
+                f"LLM call failed after retries across fallback models for '{primary_model}': "
+                f"{last_error}"
             ) from last_error
         raise ModelUnavailableError(
             f"All candidate models failed for '{primary_model}': {last_error}"
@@ -780,7 +826,7 @@ class MultiProviderLLMClient:
             response_modalities=["IMAGE"],
         )
 
-        async with self.gate.acquire():
+        async with self._gate_for_model(model).acquire():
             start = time.perf_counter()
             raw = await asyncio.wait_for(
                 client.aio.models.generate_content(

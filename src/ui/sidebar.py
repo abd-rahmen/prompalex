@@ -115,7 +115,7 @@ def render_sidebar(
             st.rerun()
 
         st.html('<div class="pp-sb-runs-marker"></div>')
-        recent = history_store.list_runs(include_cached_demo=True)[:8]
+        recent = history_store.list_runs(include_cached_demo=True, limit=8)
         opened_id = st.session_state.get("opened_history_run_id")
         if not recent:
             empty_sb = "No saved runs yet." if lang == "en" else "لا توجد جلسات محفوظة بعد."

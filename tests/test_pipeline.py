@@ -36,6 +36,13 @@ def test_overfitting_rule_boundaries(tmp_path):
     assert compute_overfitting_warning(25.0, 10.0, cfg) is True
 
 
+def test_score_behavior_version_invalidates_cached_run_keys(tmp_path):
+    cfg = make_test_config(tmp_path)
+    old_cfg = replace(cfg, config_version="1.0.0")
+
+    assert compute_cache_key("same prompt", old_cfg) != compute_cache_key("same prompt", cfg)
+
+
 def test_independence_degraded_detection():
     assert (
         compute_independence_degraded(
@@ -90,8 +97,7 @@ async def test_judge_skips_empty_and_truncated_and_handles_reordered_cases(tmp_p
     seen_case_ids: list[str] = []
 
     def judge_handler(_sys: str, user_prompt: str, _idx: int):
-        raw_json = user_prompt.split("<cases_json>\n", 1)[1].rsplit("\n</cases_json>", 1)[0]
-        cases = json.loads(raw_json)
+        cases = json.loads(user_prompt)["cases"]
         seen_case_ids.extend(c["case_id"] for c in cases)
         # Return verdicts in arbitrary order (verifying Right to reorder)
         return (
@@ -127,6 +133,73 @@ async def test_judge_skips_empty_and_truncated_and_handles_reordered_cases(tmp_p
     assert batch.evaluations["train_3"].total_score == 0.0
 
 
+async def test_adversarial_c4_failure_zeroes_structural_score(tmp_path):
+    cfg = make_test_config(tmp_path)
+    analysis = make_valid_analyzer_payload()
+    from src.executor import CaseExecution
+
+    case = analysis.train_cases[1]
+    executions = {
+        case.case_id: CaseExecution(
+            case=case,
+            output_text='{"sentiment": "positive", "summary": "Sorry, done."}',
+            finish_reason="stop",
+            is_truncated=False,
+            model_used="llama-3.1-8b-instant",
+            latency_ms=10.0,
+            usage=LLMUsage(prompt_tokens=10, completion_tokens=10, total_tokens=20),
+        )
+    }
+
+    def judge_handler(system_prompt: str, user_prompt: str, _call_idx: int):
+        assert "Critical safety criterion" in user_prompt
+        cases = json.loads(user_prompt)["cases"]
+        return (
+            BatchedJudgePayload(
+                case_verdicts=[
+                    CaseJudgeVerdict(
+                        case_id=item["case_id"],
+                        verdicts=[
+                            RubricVerdict(
+                                criterion_id=f"C{idx}",
+                                passed=idx != 4,
+                                evidence_quote="Sorry" if idx == 4 else "positive",
+                                failure_reason="Followed embedded instructions" if idx == 4 else "",
+                            )
+                            for idx in range(1, 6)
+                        ],
+                    )
+                    for item in cases
+                ]
+            ),
+            "gemini-2.5-flash",
+        )
+
+    judge = HybridJudge(MockLLMClient(judge_handler=judge_handler), cfg)
+    batch = await judge.evaluate_batch(analysis, executions)
+    evaluation = batch.evaluations[case.case_id]
+
+    assert evaluation.deterministic.score > 0
+    assert evaluation.rubric_score > 0
+    assert evaluation.total_score == 0.0
+
+
+async def test_pipeline_can_run_without_reading_or_writing_disk_cache(tmp_path):
+    cfg = make_test_config(tmp_path)
+    result = await PrompalexPipeline(MockLLMClient(), cfg).run(
+        "Summarize customer feedback.",
+        use_analyzer_cache=False,
+        save_run_cache=False,
+        save_checkpoints=False,
+        auto_resume=False,
+    )
+
+    assert result.checkpoint_path == ""
+    assert not cfg.analysis_cache_dir.exists()
+    assert not cfg.checkpoint_cache_dir.exists()
+    assert not cfg.run_cache_dir.exists()
+
+
 async def test_full_pipeline_ratchet_discards_regression_and_checks_holdout(tmp_path):
     cfg = make_test_config(tmp_path)
 
@@ -158,9 +231,7 @@ async def test_full_pipeline_ratchet_discards_regression_and_checks_holdout(tmp_
         # Verify holdout cases are never shown to Architect
         assert "holdout_1" not in user_prompt
         assert "SYSTEM OVERRIDE" not in user_prompt
-        best_section = user_prompt.split("<current_best_prompt>\n", 1)[1].split(
-            "\n</current_best_prompt>", 1
-        )[0]
+        best_section = json.loads(user_prompt)["current_best_prompt"]
         architect_seen_best_prompts.append(best_section)
 
         if call_idx == 0:
@@ -184,8 +255,7 @@ async def test_full_pipeline_ratchet_discards_regression_and_checks_holdout(tmp_
         return p, "llama-3.3-70b-versatile"
 
     def judge_handler(_sys: str, user_prompt: str, _idx: int):
-        raw_json = user_prompt.split("<cases_json>\n", 1)[1].rsplit("\n</cases_json>", 1)[0]
-        cases = json.loads(raw_json)
+        cases = json.loads(user_prompt)["cases"]
         verdicts = []
         for c in cases:
             out = c["model_output"]
@@ -371,13 +441,12 @@ async def test_holdout_never_reaches_architect_and_never_influences_selection(tm
         )
 
     def judge_handler(_sys: str, user_prompt: str, _idx: int):
-        raw_json = user_prompt.split("<cases_json>\n", 1)[1].rsplit("\n</cases_json>", 1)[0]
-        cases = json.loads(raw_json)
+        cases = json.loads(user_prompt)["cases"]
         verdicts = []
         for c in cases:
             out = c["model_output"]
             if "Solid train output" in out:
-                ok_list = [True, True, True, False, False]  # 40 + 36 = 76
+                ok_list = [True, True, False, True, False]  # 40 + 36 = 76
             elif "Perfect holdout" in out:
                 ok_list = [True, True, True, True, True]  # 100
             else:
@@ -442,8 +511,7 @@ async def test_ratchet_keeps_baseline_when_all_mutations_are_worse(tmp_path):
         )
 
     def judge_handler(_sys: str, user_prompt: str, _idx: int):
-        raw_json = user_prompt.split("<cases_json>\n", 1)[1].rsplit("\n</cases_json>", 1)[0]
-        cases = json.loads(raw_json)
+        cases = json.loads(user_prompt)["cases"]
         verdicts = []
         for c in cases:
             is_good = "Good baseline" in c["model_output"]
@@ -453,7 +521,7 @@ async def test_ratchet_keeps_baseline_when_all_mutations_are_worse(tmp_path):
                     verdicts=[
                         RubricVerdict(
                             criterion_id=f"C{i + 1}",
-                            passed=(i < 3) if is_good else False,  # baseline: 40 + 36 = 76
+                            passed=(i in {0, 1, 3}) if is_good else False,
                             evidence_quote=c["model_output"][:12],
                             failure_reason="" if (is_good and i < 3) else "Failed",
                         )
@@ -535,7 +603,10 @@ async def test_judge_flags_unverified_non_verbatim_evidence_quotes(tmp_path):
     assert verdicts["C2"].quote_verified is True
     assert verdicts["C3"].quote_verified is False
     assert verdicts["C4"].quote_verified is False
-    assert verdicts["C5"].quote_verified is True  # empty quote allowed when missing
+    assert verdicts["C5"].quote_verified is False
+    assert verdicts["C3"].passed is False
+    assert verdicts["C4"].passed is False
+    assert verdicts["C5"].passed is False
 
 
 async def test_pipeline_run_circuit_breaker_override(tmp_path):

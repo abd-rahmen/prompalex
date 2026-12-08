@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from html import escape
+import logging
 
 import streamlit as st
 
-from src.config import AppConfig
+from src.config import MAX_IMPORT_UPLOAD_BYTES, AppConfig
 from src.history import (
     HISTORY_PRIVACY_NOTE_AR,
     HISTORY_PRIVACY_NOTE_EN,
@@ -22,6 +23,8 @@ from src.schemas import RunMode
 from src.ui.header import ThemeChoice
 from src.ui.i18n import UILang, t
 from src.ui.result import render_prompt_diff, render_result
+
+logger = logging.getLogger(__name__)
 
 
 def _format_timestamp(ts: str) -> str:
@@ -131,7 +134,7 @@ def _render_opened_run(
     with top_m:
         st.download_button(
             "Export (.json)" if lang == "en" else "تصدير (.json)",
-            data=store.export_run_json(rec.run_id),
+            data=lambda run_id=rec.run_id: store.export_run_json(run_id),
             file_name=f"prompalex_run_{rec.run_id}.json",
             mime="application/json",
             key=f"hist_open_dl_{rec.run_id}",
@@ -170,8 +173,9 @@ def _render_opened_run(
 
     try:
         typed_result = deserialize_result_from_record(rec)
-    except Exception as exc:  # noqa: BLE001
-        st.error(f"Could not reconstruct saved run '{rec.run_id}': {exc}")
+    except Exception:  # noqa: BLE001
+        logger.exception("Could not reconstruct saved history run %s", rec.run_id)
+        st.error("Could not open this saved run. The history record may be invalid or incomplete.")
         return
 
     render_result(
@@ -238,15 +242,15 @@ def render_history_panel(
         None if mode_choice == "All" else mode_choice.lower()  # type: ignore[assignment]
     )
 
-    runs = store.list_runs(query=query, mode=mode_filter, include_cached_demo=True)
-    all_runs = store.list_runs(include_cached_demo=True)
+    runs = store.list_runs(query=query, mode=mode_filter, include_cached_demo=True, limit=200)
+    all_runs = store.list_runs(include_cached_demo=True, limit=200)
 
     # Top History utilities: Export all, Import JSON, Delete all (inline confirmation)
     b1, b2, b3 = st.columns([1, 1, 1])
     with b1:
         st.download_button(
             "Export all (.json)" if lang == "en" else "تصدير الكل (.json)",
-            data=store.export_all_json(),
+            data=store.export_all_json,
             file_name="prompalex_history_all.json",
             mime="application/json",
             disabled=not bool(all_runs),
@@ -317,16 +321,24 @@ def render_history_panel(
             key="hist_import_confirm_btn",
             type="secondary",
         ):
-            try:
-                raw_json = uploaded_hist.read().decode("utf-8")
-                imported = store.import_json(raw_json)
-                st.session_state["show_history_import"] = False
-                st.success(f"Imported {len(imported)} run(s) into history.")
-                st.rerun()
-            except SecretDetectedInPromptError as sec_err:
-                st.warning(str(sec_err))
-            except Exception as exc:  # noqa: BLE001
-                st.error(f"Could not import history JSON: {exc}")
+            if uploaded_hist.size > MAX_IMPORT_UPLOAD_BYTES:
+                st.error(
+                    f"History export exceeds the {MAX_IMPORT_UPLOAD_BYTES // (1024 * 1024)} MB upload limit."
+                )
+            else:
+                try:
+                    raw_json = uploaded_hist.read().decode("utf-8")
+                    imported = store.import_json(raw_json)
+                    st.session_state["show_history_import"] = False
+                    st.success(f"Imported {len(imported)} run(s) into history.")
+                    st.rerun()
+                except SecretDetectedInPromptError as sec_err:
+                    st.warning(str(sec_err))
+                except Exception:  # noqa: BLE001
+                    logger.exception("Could not import history JSON")
+                    st.error(
+                        "Could not import history JSON. Check that the file is a valid export."
+                    )
 
     if not runs:
         empty_msg = (
@@ -383,7 +395,7 @@ def render_history_panel(
         with a3:
             st.download_button(
                 "Export" if lang == "en" else "تصدير",
-                data=store.export_run_json(rec.run_id),
+                data=lambda run_id=rec.run_id: store.export_run_json(run_id),
                 file_name=f"prompalex_run_{rec.run_id}.json",
                 mime="application/json",
                 key=f"hist_dl_{rec.run_id}",
@@ -420,9 +432,13 @@ def render_history_panel(
                     type="secondary",
                     use_container_width=True,
                 ):
-                    store.rename_run(rec.run_id, new_title)
-                    st.session_state["renaming_run_id"] = None
-                    st.rerun()
+                    try:
+                        store.rename_run(rec.run_id, new_title)
+                    except SecretDetectedInPromptError as sec_err:
+                        st.warning(str(sec_err))
+                    else:
+                        st.session_state["renaming_run_id"] = None
+                        st.rerun()
 
     if len(all_runs) >= 2:
         _render_compare_two_runs(all_runs, lang=lang)

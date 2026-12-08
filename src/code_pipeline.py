@@ -14,7 +14,9 @@ from src.code_agents import (
     CodeExecutor,
     ReferenceSolverAgent,
 )
+from src.code_sandbox import SandboxUnavailableError, docker_available
 from src.config import AppConfig
+from src.history import reject_secret_prompt
 from src.llm import LLMClient
 from src.pipeline import (
     TraceCallback,
@@ -97,6 +99,7 @@ class CodePrompalexPipeline:
         on_trace: TraceCallback | None = None,
         use_analyzer_cache: bool = True,
         save_run_cache: bool = True,
+        save_checkpoints: bool = True,
         resume_run_id: str | None = None,
         auto_resume: bool = True,
         preset_analysis: CodeAnalysisResult | None = None,
@@ -104,6 +107,11 @@ class CodePrompalexPipeline:
         circuit_breaker_seconds: float | None = None,
     ) -> CodeOptimizationResult:
         """Run Code Mode validation, train-score ratchet loop, and final holdout check."""
+        reject_secret_prompt(raw_request)
+        if not use_docker or not docker_available():
+            raise SandboxUnavailableError(
+                "Code Mode requires the Docker CLI and daemon to run untrusted code."
+            )
         pipeline_start = time.perf_counter()
         effective_breaker = (
             float(circuit_breaker_seconds)
@@ -329,24 +337,25 @@ class CodePrompalexPipeline:
                 },
             )
 
-            self.cache.save_code_checkpoint(
-                CodeRunCheckpoint(
-                    run_id=run_id,
-                    cache_key=cache_key,
-                    raw_request=cleaned_req,
-                    analysis=analysis,
-                    validation=validation,
-                    baseline_train_score=baseline_train_score,
-                    best_prompt=best_prompt,
-                    best_train_score=best_train_score,
-                    no_gain_streak=no_gain_streak,
-                    iterations=iterations,
-                    models_used=models_used,
-                    trace_events=trace_events,
-                    completed=False,
-                    updated_at=datetime.now(UTC).isoformat(),
+            if save_checkpoints:
+                self.cache.save_code_checkpoint(
+                    CodeRunCheckpoint(
+                        run_id=run_id,
+                        cache_key=cache_key,
+                        raw_request=cleaned_req,
+                        analysis=analysis,
+                        validation=validation,
+                        baseline_train_score=baseline_train_score,
+                        best_prompt=best_prompt,
+                        best_train_score=best_train_score,
+                        no_gain_streak=no_gain_streak,
+                        iterations=iterations,
+                        models_used=models_used,
+                        trace_events=trace_events,
+                        completed=False,
+                        updated_at=datetime.now(UTC).isoformat(),
+                    )
                 )
-            )
 
         # Optimization loop (iterations 1..max_iterations)
         stop_reason = "max_iterations"
@@ -489,24 +498,25 @@ class CodePrompalexPipeline:
                 },
             )
 
-            self.cache.save_code_checkpoint(
-                CodeRunCheckpoint(
-                    run_id=run_id,
-                    cache_key=cache_key,
-                    raw_request=cleaned_req,
-                    analysis=analysis,
-                    validation=validation,
-                    baseline_train_score=baseline_train_score,
-                    best_prompt=best_prompt,
-                    best_train_score=best_train_score,
-                    no_gain_streak=no_gain_streak,
-                    iterations=iterations,
-                    models_used=models_used,
-                    trace_events=trace_events,
-                    completed=False,
-                    updated_at=datetime.now(UTC).isoformat(),
+            if save_checkpoints:
+                self.cache.save_code_checkpoint(
+                    CodeRunCheckpoint(
+                        run_id=run_id,
+                        cache_key=cache_key,
+                        raw_request=cleaned_req,
+                        analysis=analysis,
+                        validation=validation,
+                        baseline_train_score=baseline_train_score,
+                        best_prompt=best_prompt,
+                        best_train_score=best_train_score,
+                        no_gain_streak=no_gain_streak,
+                        iterations=iterations,
+                        models_used=models_used,
+                        trace_events=trace_events,
+                        completed=False,
+                        updated_at=datetime.now(UTC).isoformat(),
+                    )
                 )
-            )
         else:
             if best_train_score >= target_score:
                 stop_reason = "target_reached"
@@ -611,23 +621,27 @@ class CodePrompalexPipeline:
         )
         wall_time_s = round(time.perf_counter() - pipeline_start, 3)
 
-        checkpoint_path = self.cache.save_code_checkpoint(
-            CodeRunCheckpoint(
-                run_id=run_id,
-                cache_key=cache_key,
-                raw_request=cleaned_req,
-                analysis=analysis,
-                validation=validation,
-                baseline_train_score=baseline_train_score,
-                best_prompt=best_prompt,
-                best_train_score=best_train_score,
-                no_gain_streak=no_gain_streak,
-                iterations=iterations,
-                models_used=models_used,
-                trace_events=trace_events,
-                completed=True,
-                updated_at=datetime.now(UTC).isoformat(),
+        checkpoint_path = (
+            self.cache.save_code_checkpoint(
+                CodeRunCheckpoint(
+                    run_id=run_id,
+                    cache_key=cache_key,
+                    raw_request=cleaned_req,
+                    analysis=analysis,
+                    validation=validation,
+                    baseline_train_score=baseline_train_score,
+                    best_prompt=best_prompt,
+                    best_train_score=best_train_score,
+                    no_gain_streak=no_gain_streak,
+                    iterations=iterations,
+                    models_used=models_used,
+                    trace_events=trace_events,
+                    completed=True,
+                    updated_at=datetime.now(UTC).isoformat(),
+                )
             )
+            if save_checkpoints
+            else None
         )
 
         total_valid = len(validation.validated_train) + len(validation.validated_holdout)
@@ -672,7 +686,7 @@ class CodePrompalexPipeline:
             wall_time_s=wall_time_s,
             analyzer_cache_hit=analyzer_cache_hit,
             resumed_from_checkpoint=resumed_from_checkpoint,
-            checkpoint_path=str(checkpoint_path),
+            checkpoint_path=str(checkpoint_path) if checkpoint_path is not None else "",
             trace_events=trace_events,
         )
 

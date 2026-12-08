@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+import math
 import os
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
+MAX_IMPORT_UPLOAD_BYTES = 5 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -100,7 +102,7 @@ class ModelDefaults:
 class AppConfig:
     """Immutable runtime configuration loaded from environment variables."""
 
-    config_version: str = "1.0.0"
+    config_version: str = "1.1.0"
 
     # API Keys (never logged or printed)
     groq_api_key: str | None = None
@@ -202,6 +204,7 @@ class AppConfig:
     code_efficiency_weight: float = 10.0
     code_sandbox_timeout_seconds: float = 5.0
     code_sandbox_max_output_bytes: int = 32_768
+    code_sandbox_pids_limit: int = 64
     code_docker_image: str = "python:3.12-slim"
 
     # Directories & deployment flags
@@ -292,7 +295,16 @@ def load_config(env_path: Path | None = None, override_env: bool = False) -> App
     cache_override = _clean_env("PROMPALEX_CACHE_DIR")
     history_override = _clean_env("PROMPALEX_HISTORY_DIR")
     bench_cb_raw = _clean_env("CODE_BENCHMARK_CIRCUIT_BREAKER_SECONDS")
-    bench_cb = float(bench_cb_raw) if bench_cb_raw else 900.0
+    try:
+        bench_cb = float(bench_cb_raw) if bench_cb_raw else 900.0
+    except ValueError as exc:
+        raise ValueError(
+            "CODE_BENCHMARK_CIRCUIT_BREAKER_SECONDS must be a non-negative number"
+        ) from exc
+    if not math.isfinite(bench_cb) or bench_cb < 0:
+        raise ValueError(
+            "CODE_BENCHMARK_CIRCUIT_BREAKER_SECONDS must be a finite non-negative number"
+        )
     repo_url_raw = _clean_env("PROMPALEX_REPO_URL")
     repo_url = (
         repo_url_raw.rstrip("/")
@@ -303,9 +315,11 @@ def load_config(env_path: Path | None = None, override_env: bool = False) -> App
     public_demo_mode = public_demo_raw in {"1", "true", "yes", "on"}
     demo_cap_raw = _clean_env("PROMPALEX_PUBLIC_DEMO_MAX_RUNS")
     try:
-        public_demo_max_runs = max(1, int(demo_cap_raw)) if demo_cap_raw else 5
-    except ValueError:
-        public_demo_max_runs = 5
+        public_demo_max_runs = int(demo_cap_raw) if demo_cap_raw else 5
+    except ValueError as exc:
+        raise ValueError("PROMPALEX_PUBLIC_DEMO_MAX_RUNS must be a positive integer") from exc
+    if public_demo_max_runs < 1:
+        raise ValueError("PROMPALEX_PUBLIC_DEMO_MAX_RUNS must be a positive integer")
     return AppConfig(
         groq_api_key=_clean_env("GROQ_API_KEY"),
         gemini_api_key=_clean_env("GEMINI_API_KEY") or _clean_env("GOOGLE_API_KEY"),

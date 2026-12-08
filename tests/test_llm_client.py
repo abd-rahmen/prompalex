@@ -1,6 +1,7 @@
 """Tests for MultiProviderLLMClient: 429 semaphore shrink, retries, truncation, Groq repair."""
 
 import asyncio
+from dataclasses import replace
 from types import SimpleNamespace
 
 from google.genai import errors as genai_errors
@@ -14,6 +15,7 @@ from src.llm import (
     MultiProviderLLMClient,
     StructuredOutputError,
     _extract_retry_after_seconds,
+    _supports_zero_thinking_budget,
     is_truncated_finish_reason,
 )
 from src.schemas import ArchitectPayload
@@ -54,6 +56,31 @@ async def test_adaptive_gate_shrinks_on_429():
     assert gate.shrink_events == 2
 
 
+async def test_provider_gates_shrink_independently(tmp_path):
+    client = MultiProviderLLMClient(make_test_config(tmp_path))
+
+    await client._gate_for_model("gemini-2.5-flash").shrink_on_429()
+
+    assert client.gate.current_limit == 6
+    assert client._gate_for_model("gemini-2.5-flash").current_limit == 3
+
+
+async def test_client_aclose_closes_instantiated_providers(tmp_path):
+    closed = []
+
+    class FakeClient:
+        async def aclose(self):
+            closed.append(True)
+
+    client = MultiProviderLLMClient(
+        make_test_config(tmp_path),
+        groq_client=FakeClient(),
+    )
+    await client.aclose()
+
+    assert closed == [True]
+
+
 def test_truncation_detection():
     assert is_truncated_finish_reason("length") is True
     assert is_truncated_finish_reason("MAX_TOKENS") is True
@@ -75,6 +102,13 @@ def test_retry_after_extraction():
 
     err_msg = RuntimeError("Rate limit reached. Please try again in 9.25s.")
     assert _extract_retry_after_seconds(err_msg) == 9.25
+
+
+def test_gemini_thinking_budget_capability_detection():
+    assert _supports_zero_thinking_budget("gemini-2.5-flash")
+    assert _supports_zero_thinking_budget("models/gemini-3.1-flash-lite")
+    assert not _supports_zero_thinking_budget("gemini-2.0-flash")
+    assert not _supports_zero_thinking_budget("llama-3.1-8b-instant")
 
 
 async def test_groq_retries_on_429_and_shrinks_concurrency_but_not_on_400(tmp_path):
@@ -162,6 +196,41 @@ async def test_timeout_triggers_retry_and_succeeds(tmp_path):
     )
     assert calls == 2
     assert resp.content == "done"
+
+
+async def test_httpx_timeout_retries_then_uses_fallback_model(tmp_path):
+    cfg = make_test_config(tmp_path)
+    cfg = replace(
+        cfg,
+        llm_max_retries=0,
+        executor_fallback_models=("qwen/qwen3.8-27b",),
+    )
+    seen_models = []
+
+    class TimeoutThenFallbackCompletions:
+        async def create(self, **kwargs):
+            seen_models.append(kwargs["model"])
+            if kwargs["model"] == "llama-3.1-8b-instant":
+                raise httpx.ReadTimeout("read timed out")
+            return _fake_groq_completion("fallback", model=kwargs["model"])
+
+    client = MultiProviderLLMClient(
+        cfg,
+        groq_client=SimpleNamespace(
+            chat=SimpleNamespace(completions=TimeoutThenFallbackCompletions())
+        ),
+    )
+
+    resp = await client.generate_text(
+        role="executor",
+        model="llama-3.1-8b-instant",
+        system_prompt="sys",
+        user_prompt="hi",
+        temperature=0.0,
+    )
+
+    assert seen_models == ["llama-3.1-8b-instant", "qwen/qwen3.8-27b"]
+    assert resp.model_used == "qwen/qwen3.8-27b"
 
 
 async def test_groq_json_repair_retry(tmp_path):

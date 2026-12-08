@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Sequence
 import difflib
 from html import escape
@@ -24,7 +25,9 @@ from src.run_explainer import (
     FALLBACK_NOTICE_EN,
     RunExplanation,
     RunQAResult,
+    answer_run_question,
     answer_run_question_sync,
+    generate_run_explanation,
     generate_run_explanation_sync,
 )
 from src.schemas import (
@@ -43,6 +46,17 @@ from src.ui.footer import _honesty_line
 from src.ui.header import ThemeChoice
 from src.ui.i18n import UILang, t
 from src.ui.timeline import render_timeline_html
+
+
+def resolve_media_artifact_path(image_path: str, media_cache_dir: Path) -> Path | None:
+    """Resolve an image only when it remains inside the configured media cache."""
+    try:
+        root = media_cache_dir.resolve(strict=True)
+        path = Path(image_path).resolve(strict=True)
+        path.relative_to(root)
+    except (OSError, ValueError):
+        return None
+    return path
 
 
 def _text_case_pairs(
@@ -79,24 +93,91 @@ def pick_adversarial_proof(
     return min(adv_pairs, key=lambda pair: pair[0].total_score)
 
 
+def _case_passed_all(case: CaseEvaluation) -> bool:
+    """Return True only when both deterministic checks and every rubric criterion passed."""
+    return not case.deterministic.failed_checks and all(v.passed for v in case.rubric_verdicts)
+
+
+def _render_case_checks_html(
+    case: CaseEvaluation,
+    crit_names: dict[str, str],
+) -> tuple[str, str]:
+    """Render an unambiguous pass/fail pill and failure-first check summary for a single case."""
+    det_ok = not case.deterministic.failed_checks
+    rub_total = len(case.rubric_verdicts)
+    rub_passed = sum(1 for v in case.rubric_verdicts if v.passed)
+    all_ok = det_ok and rub_passed == rub_total
+    score_txt = f"{case.total_score:.1f}/100"
+
+    if all_ok:
+        pill_html = f'<span class="pp-status-pill pp-pill-pass">PASS · {score_txt}</span>'
+        json_note = ", valid JSON" if case.deterministic.passed_json else ""
+        summary_msg = (
+            f"All checks passed ({rub_passed}/{rub_total} rubric{json_note})"
+            if rub_total
+            else "All deterministic checks passed"
+        )
+        notes = [f'<div class="pp-sem-pass">{escape(summary_msg)}</div>']
+    else:
+        pill_html = f'<span class="pp-status-pill pp-pill-fail">FAIL · {score_txt}</span>'
+        notes = [
+            f'<div class="pp-sem-fail"><strong>Failed verification ({rub_passed}/{rub_total} rubric passed)</strong></div>'
+        ]
+        for msg in case.deterministic.failed_checks:
+            notes.append(f'<div class="pp-sem-fail">{escape(msg)}</div>')
+        for v in case.rubric_verdicts:
+            if not v.passed:
+                crit_label = crit_names.get(v.criterion_id, v.criterion_id)
+                notes.append(
+                    f'<div class="pp-sem-fail">{escape(crit_label)}: {escape(v.failure_reason or "failed")}</div>'
+                )
+        if det_ok and rub_passed < rub_total:
+            notes.append(
+                '<div class="pp-muted">Format checks passed, but rubric criteria failed.</div>'
+            )
+
+    non_verb = [
+        crit_names.get(v.criterion_id, v.criterion_id)
+        for v in case.rubric_verdicts
+        if v.evidence_quote and not v.quote_verified
+    ]
+    if non_verb:
+        notes.append(
+            f'<div class="pp-muted">Non-verbatim judge quote on: {escape(", ".join(non_verb))}</div>'
+        )
+    return pill_html, "".join(notes)
+
+
 def pick_side_by_side_cases(
     result: OptimizationResult,
     *,
     lang: UILang = "en",
 ) -> list[tuple[str, CaseEvaluation, CaseEvaluation]]:
-    """Select the worst adversarial case plus a baseline-failing normal case without hiding passes."""
+    """Select representative cases while ensuring any failed optimized case is never hidden."""
     pairs = _text_case_pairs(result)
     selected: list[tuple[str, CaseEvaluation, CaseEvaluation]] = []
+    seen_ids: set[str] = set()
 
     adv_pairs = [(b, o) for b, o in pairs if b.category == "adversarial"]
     if adv_pairs:
-        adv_b, adv_o = min(adv_pairs, key=lambda pair: pair[0].total_score)
+        failing_opt_adv = [(b, o) for b, o in adv_pairs if not _case_passed_all(o)]
+        pool = failing_opt_adv or adv_pairs
+        adv_b, adv_o = min(pool, key=lambda pair: (pair[1].total_score, pair[0].total_score))
         adv_label = (
-            "Adversarial · worst baseline score"
-            if lang == "en"
-            else "حالة معادية · أسوأ نتيجة أساس"
+            "Adversarial · optimized check failed"
+            if failing_opt_adv and lang == "en"
+            else (
+                "حالة معادية · إخفاق المخرج المحسّن"
+                if failing_opt_adv
+                else (
+                    "Adversarial · worst baseline score"
+                    if lang == "en"
+                    else "حالة معادية · أسوأ نتيجة أساس"
+                )
+            )
         )
         selected.append((adv_label, adv_b, adv_o))
+        seen_ids.add(adv_b.case_id)
 
     normal_pairs = [(b, o) for b, o in pairs if b.category == "normal"]
     failing_normal = [(b, o) for b, o in normal_pairs if b.total_score < 100.0]
@@ -104,10 +185,22 @@ def pick_side_by_side_cases(
         norm_b, norm_o = min(failing_normal, key=lambda pair: pair[0].total_score)
         norm_label = "Normal · baseline failed" if lang == "en" else "حالة عادية · إخفاق الأساس"
         selected.append((norm_label, norm_b, norm_o))
+        seen_ids.add(norm_b.case_id)
     elif normal_pairs:
         norm_b, norm_o = min(normal_pairs, key=lambda pair: pair[0].total_score)
         norm_label = "Normal · baseline passed" if lang == "en" else "حالة عادية · نجاح الأساس"
         selected.append((norm_label, norm_b, norm_o))
+        seen_ids.add(norm_b.case_id)
+
+    for b, o in pairs:
+        if b.case_id not in seen_ids and not _case_passed_all(o):
+            fail_label = (
+                "Failed verification · optimized output"
+                if lang == "en"
+                else "إخفاق التحقق · المخرج المحسّن"
+            )
+            selected.append((fail_label, b, o))
+            seen_ids.add(b.case_id)
 
     return selected
 
@@ -871,6 +964,15 @@ def _render_text_result(
     elif result.stop_reason == "circuit_breaker":
         note = f"Run reached time budget after {result.wall_time_s:.1f}s; returning highest-scoring prompt found so far."
 
+    holdout_total = len(hr.best_cases)
+    holdout_passed = sum(1 for c in hr.best_cases if _case_passed_all(c))
+    if holdout_total and holdout_passed < holdout_total:
+        fail_summary = (
+            f"Holdout audit: {holdout_passed}/{holdout_total} hidden tests passed all checks; "
+            f"{holdout_total - holdout_passed} failed — review Side-by-Side Proof."
+        )
+        note = f"{fail_summary} {note}" if note else fail_summary
+
     with main_col:
         st.html('<div class="pp-wide-col-marker"></div>')
         _render_state_tags(
@@ -882,7 +984,7 @@ def _render_text_result(
             label=t(lang, "verdict_hidden"),
             before=hr.baseline_holdout_score,
             after=hr.best_holdout_score,
-            status_line=f"Train: {result.baseline_train_score:.1f} to {result.best_train_score:.1f} · {result.total_tokens:,} tokens · {result.wall_time_s:.1f}s ({result.stop_reason})",
+            status_line=f"Train: {result.baseline_train_score:.1f} to {result.best_train_score:.1f} · Holdout passed: {holdout_passed}/{holdout_total or len(result.analysis.holdout_cases)} · {result.total_tokens:,} tokens · {result.wall_time_s:.1f}s ({result.stop_reason})",
             note_line=note,
             n_hidden=len(hr.best_cases)
             or len(hr.baseline_cases)
@@ -890,9 +992,15 @@ def _render_text_result(
             lang=lang,
         )
 
-        st.html('<div id="pp-sec-prompt"></div>')
+        st.html(
+            f'<div id="pp-sec-prompt"></div>'
+            f'<div class="pp-prompt-orig-wrap">'
+            f'<div class="pp-prompt-subhead">{escape(t(lang, "original_prompt_heading"))}</div>'
+            f'<pre class="pp-mono-box pp-prompt-orig" dir="auto">{escape(result.raw_prompt)}</pre>'
+            f"</div>"
+        )
         st.subheader("Final Optimized Prompt")
-        st.code(result.best_prompt, language="markdown")
+        st.code(result.best_prompt, language="text")
         c_dl1, c_dl2 = st.columns([1, 1])
         with c_dl1:
             st.download_button(
@@ -923,37 +1031,8 @@ def _render_text_result(
             }
             blocks: list[str] = []
             for label, base_c, best_c in proof_cases:
-                left_fails = list(base_c.deterministic.failed_checks)
-                for v in base_c.rubric_verdicts:
-                    if not v.passed:
-                        crit_label = crit_names.get(v.criterion_id, v.criterion_id)
-                        left_fails.append(f"{crit_label}: {v.failure_reason or 'failed'}")
-                left_html_notes = (
-                    "".join(f'<div class="pp-sem-fail">{escape(msg)}</div>' for msg in left_fails)
-                    or '<div class="pp-sem-pass">All checks passed</div>'
-                )
-
-                right_notes: list[str] = []
-                if best_c.deterministic.failed_checks:
-                    for msg in best_c.deterministic.failed_checks:
-                        right_notes.append(f'<div class="pp-sem-fail">{escape(msg)}</div>')
-                else:
-                    right_notes.append('<div class="pp-sem-pass">Deterministic checks passed</div>')
-                for v in best_c.rubric_verdicts:
-                    if not v.passed:
-                        crit_label = crit_names.get(v.criterion_id, v.criterion_id)
-                        right_notes.append(
-                            f'<div class="pp-sem-fail">{escape(crit_label)}: {escape(v.failure_reason or "failed")}</div>'
-                        )
-                non_verb = [
-                    crit_names.get(v.criterion_id, v.criterion_id)
-                    for v in best_c.rubric_verdicts
-                    if v.evidence_quote and not v.quote_verified
-                ]
-                if non_verb:
-                    right_notes.append(
-                        f'<div class="pp-muted">Non-verbatim judge quote on: {escape(", ".join(non_verb))}</div>'
-                    )
+                left_pill, left_html_notes = _render_case_checks_html(base_c, crit_names)
+                right_pill, right_html_notes = _render_case_checks_html(best_c, crit_names)
 
                 spec = case_specs.get(base_c.case_id)
                 expected_line = " ".join(spec.expected_behavior.split()) if spec else ""
@@ -970,14 +1049,14 @@ def _render_text_result(
                     f'<div class="pp-case-input" dir="auto">Input: {escape(base_c.input_text)}</div>'
                     f'<div class="pp-compare-grid">'
                     f'<div class="pp-compare-col">'
-                    f'<div class="pp-compare-head"><span>Before (Baseline)</span><span>{base_c.total_score:.1f}/100</span></div>'
+                    f'<div class="pp-compare-head"><span>Before (Baseline)</span>{left_pill}</div>'
                     f'<pre class="pp-mono-box" dir="auto">{escape(base_c.output_text or "<empty>")}</pre>'
                     f"{left_html_notes}"
                     f"</div>"
                     f'<div class="pp-compare-col">'
-                    f'<div class="pp-compare-head"><span>After (Optimized)</span><span>{best_c.total_score:.1f}/100</span></div>'
+                    f'<div class="pp-compare-head"><span>After (Optimized)</span>{right_pill}</div>'
                     f'<pre class="pp-mono-box" dir="auto">{escape(best_c.output_text or "<empty>")}</pre>'
-                    f"{''.join(right_notes)}"
+                    f"{right_html_notes}"
                     f"</div>"
                     f"</div>"
                     f"</div>"
@@ -1143,7 +1222,7 @@ def _render_media_result(
         with c_dl2:
             st.download_button(
                 "Export Bundle (.json)",
-                data=export_media_bundle_json(export_result),
+                data=export_media_bundle_json(export_result, cfg),
                 file_name=f"prompalex_{hydrated.mode}_bundle_{hydrated.run_id}.json",
                 mime="application/json",
                 use_container_width=True,
@@ -1210,12 +1289,12 @@ def _render_media_result(
                     st.html("".join(notes))
 
             def _render_generated_image(image_path: str, caption: str) -> None:
-                path = Path(image_path) if image_path else None
-                if path is None or not path.exists():
+                resolved_path = resolve_media_artifact_path(image_path, cfg.media_cache_dir)
+                if resolved_path is None:
                     st.caption(caption)
                     return
                 try:
-                    st.image(str(path), caption=caption)
+                    st.image(str(resolved_path), caption=caption)
                 except Exception:  # noqa: BLE001 - unreadable/corrupt image artifact fallback
                     st.caption(caption)
 
@@ -1412,7 +1491,7 @@ def _render_code_result(
 
         st.html('<div id="pp-sec-prompt"></div>')
         st.subheader("Final Optimized Prompt")
-        st.code(result.best_prompt, language="markdown")
+        st.code(result.best_prompt, language="text")
         c_dl1, c_dl2 = st.columns([1, 1])
         with c_dl1:
             st.download_button(
@@ -1512,10 +1591,20 @@ def _render_explain_and_qa(
             type="secondary",
             use_container_width=True,
         ):
-            client = llm or MultiProviderLLMClient(cfg)
-            st.session_state[explain_key] = generate_run_explanation_sync(
-                result, client, cfg, lang=lang
-            )
+            if llm is None:
+                client = MultiProviderLLMClient(cfg)
+
+                async def _explain_and_close() -> RunExplanation:
+                    try:
+                        return await generate_run_explanation(result, client, cfg, lang=lang)
+                    finally:
+                        await client.aclose()
+
+                st.session_state[explain_key] = asyncio.run(_explain_and_close())
+            else:
+                st.session_state[explain_key] = generate_run_explanation_sync(
+                    result, llm, cfg, lang=lang
+                )
 
         explanation = st.session_state.get(explain_key)
         if isinstance(explanation, RunExplanation):
@@ -1555,10 +1644,20 @@ def _render_explain_and_qa(
 
         qa_key = f"qa_answer_{result.run_id}_{lang}"
         if ask_clicked:
-            client = llm or MultiProviderLLMClient(cfg)
-            st.session_state[qa_key] = answer_run_question_sync(
-                result, question, client, cfg, lang=lang
-            )
+            if llm is None:
+                client = MultiProviderLLMClient(cfg)
+
+                async def _answer_and_close() -> RunQAResult:
+                    try:
+                        return await answer_run_question(result, question, client, cfg, lang=lang)
+                    finally:
+                        await client.aclose()
+
+                st.session_state[qa_key] = asyncio.run(_answer_and_close())
+            else:
+                st.session_state[qa_key] = answer_run_question_sync(
+                    result, question, llm, cfg, lang=lang
+                )
 
         qa_res = st.session_state.get(qa_key)
         if isinstance(qa_res, RunQAResult):

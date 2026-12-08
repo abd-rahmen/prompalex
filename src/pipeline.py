@@ -12,6 +12,7 @@ from src.agents import AnalyzerAgent, ArchitectAgent
 from src.cache import DiskCache, compute_cache_key
 from src.config import AppConfig
 from src.executor import PromptExecutor
+from src.history import reject_secret_prompt
 from src.judge import HybridJudge, JudgeBatchResult
 from src.llm import LLMClient
 from src.schemas import (
@@ -144,11 +145,13 @@ class PrompalexPipeline:
         on_trace: TraceCallback | None = None,
         use_analyzer_cache: bool = True,
         save_run_cache: bool = True,
+        save_checkpoints: bool = True,
         resume_run_id: str | None = None,
         auto_resume: bool = True,
         circuit_breaker_seconds: float | None = None,
     ) -> OptimizationResult:
         """Run Analyzer, baseline, train-ratchet iterations, and single holdout verification."""
+        reject_secret_prompt(raw_prompt)
         pipeline_start = time.perf_counter()
         active_circuit_breaker = (
             self.config.circuit_breaker_seconds
@@ -308,23 +311,24 @@ class PrompalexPipeline:
                 ),
             )
 
-            self.cache.save_checkpoint(
-                RunCheckpoint(
-                    run_id=run_id,
-                    cache_key=cache_key,
-                    raw_prompt=cleaned_prompt,
-                    analysis=analysis,
-                    baseline_train_score=baseline_train_score,
-                    best_prompt=best_prompt,
-                    best_train_score=best_train_score,
-                    no_gain_streak=no_gain_streak,
-                    iterations=iterations,
-                    models_used=models_used,
-                    trace_events=trace_events,
-                    completed=False,
-                    updated_at=datetime.now(UTC).isoformat(),
+            if save_checkpoints:
+                self.cache.save_checkpoint(
+                    RunCheckpoint(
+                        run_id=run_id,
+                        cache_key=cache_key,
+                        raw_prompt=cleaned_prompt,
+                        analysis=analysis,
+                        baseline_train_score=baseline_train_score,
+                        best_prompt=best_prompt,
+                        best_train_score=best_train_score,
+                        no_gain_streak=no_gain_streak,
+                        iterations=iterations,
+                        models_used=models_used,
+                        trace_events=trace_events,
+                        completed=False,
+                        updated_at=datetime.now(UTC).isoformat(),
+                    )
                 )
-            )
 
         # Optimization loop (iterations 1..max_iterations)
         stop_reason = "max_iterations"
@@ -477,23 +481,24 @@ class PrompalexPipeline:
                 ),
             )
 
-            self.cache.save_checkpoint(
-                RunCheckpoint(
-                    run_id=run_id,
-                    cache_key=cache_key,
-                    raw_prompt=cleaned_prompt,
-                    analysis=analysis,
-                    baseline_train_score=baseline_train_score,
-                    best_prompt=best_prompt,
-                    best_train_score=best_train_score,
-                    no_gain_streak=no_gain_streak,
-                    iterations=iterations,
-                    models_used=models_used,
-                    trace_events=trace_events,
-                    completed=False,
-                    updated_at=datetime.now(UTC).isoformat(),
+            if save_checkpoints:
+                self.cache.save_checkpoint(
+                    RunCheckpoint(
+                        run_id=run_id,
+                        cache_key=cache_key,
+                        raw_prompt=cleaned_prompt,
+                        analysis=analysis,
+                        baseline_train_score=baseline_train_score,
+                        best_prompt=best_prompt,
+                        best_train_score=best_train_score,
+                        no_gain_streak=no_gain_streak,
+                        iterations=iterations,
+                        models_used=models_used,
+                        trace_events=trace_events,
+                        completed=False,
+                        updated_at=datetime.now(UTC).isoformat(),
+                    )
                 )
-            )
         else:
             # Post-loop check in case final iteration crossed target or plateau
             if best_train_score >= self.config.target_train_score:
@@ -626,22 +631,26 @@ class PrompalexPipeline:
         )
         wall_time_s = round(time.perf_counter() - pipeline_start, 3)
 
-        checkpoint_path = self.cache.save_checkpoint(
-            RunCheckpoint(
-                run_id=run_id,
-                cache_key=cache_key,
-                raw_prompt=cleaned_prompt,
-                analysis=analysis,
-                baseline_train_score=baseline_train_score,
-                best_prompt=best_prompt,
-                best_train_score=best_train_score,
-                no_gain_streak=no_gain_streak,
-                iterations=iterations,
-                models_used=models_used,
-                trace_events=trace_events,
-                completed=True,
-                updated_at=datetime.now(UTC).isoformat(),
+        checkpoint_path = (
+            self.cache.save_checkpoint(
+                RunCheckpoint(
+                    run_id=run_id,
+                    cache_key=cache_key,
+                    raw_prompt=cleaned_prompt,
+                    analysis=analysis,
+                    baseline_train_score=baseline_train_score,
+                    best_prompt=best_prompt,
+                    best_train_score=best_train_score,
+                    no_gain_streak=no_gain_streak,
+                    iterations=iterations,
+                    models_used=models_used,
+                    trace_events=trace_events,
+                    completed=True,
+                    updated_at=datetime.now(UTC).isoformat(),
+                )
             )
+            if save_checkpoints
+            else None
         )
 
         await self._emit(
@@ -675,7 +684,7 @@ class PrompalexPipeline:
             wall_time_s=wall_time_s,
             analyzer_cache_hit=analyzer_cache_hit,
             resumed_from_checkpoint=resumed_from_checkpoint,
-            checkpoint_path=str(checkpoint_path),
+            checkpoint_path=str(checkpoint_path) if checkpoint_path is not None else "",
             trace_events=trace_events,
         )
 

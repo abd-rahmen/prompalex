@@ -6,12 +6,14 @@ Do **not** open a public GitHub issue for suspected security vulnerabilities or 
 
 ## Code Mode Sandbox Notice
 
-Code Mode executes LLM-generated Python inside an isolated temporary directory (`python -I`, `stdin=DEVNULL`, `5.0s` timeout, `32 KiB` output cap, scrubbed environment `{"PYTHONIOENCODING": "utf-8"}`) after running an `ast` gate blocking imports/calls such as `os`, `sys`, `subprocess`, `socket`, `requests`, `urllib`, `shutil`, `pathlib`, `open()` write/dynamic modes, `eval`, `exec`, and `__import__`.
+Code Mode runs LLM-generated Python only inside a Docker container. The host requires both the Docker CLI and a running daemon; Code Mode is disabled otherwise. The container uses a numeric non-root UID, drops all Linux capabilities, enables `no-new-privileges`, limits memory/CPU/PIDs, disables networking, uses a read-only root filesystem and work mount, and has bounded tmpfs, timeout, and output capture. Named containers are force-removed after execution, including timeout and failure paths. Test cases are sent to the harness over standard input rather than written beside candidate code.
 
-- **Subprocess sandbox is best-effort only**: Without Docker, candidate Python still executes in a subprocess on the host OS and is **not** a hard security boundary.
-- **Untrusted inputs**: Enable Docker isolation (`--docker` in CLI or the Docker toggle in the UI), which runs code inside `python:3.12-slim` with `--network none --read-only --memory 256m --cpus 1.0`.
+- **Docker reduces, but does not eliminate, risk**: Keep Docker patched, use an appropriately isolated host, and do not treat containerization as a complete security boundary.
+- **Untrusted inputs**: Code Mode requires Docker and cannot fall back to host subprocess execution.
 
 ## API Key Handling
 
 - Store `GROQ_API_KEY` and `GEMINI_API_KEY` exclusively in `.env` (covered by `.gitignore`).
-- Never log, print, export into bundles, or pass parent environment variables into Code Mode child processes.
+- Never log, print, or export API keys into bundles. Docker receives no explicit host environment-variable forwarding.
+- Prompts matching supported Google, Groq, OpenAI-style, AWS, or GitHub credential patterns are rejected before pipeline execution. History also scans serialized result text before save/import; this pattern-based guard is defense in depth, not a complete secret detector.
+- Analyzer, Architect, and judge inputs are serialized as JSON data with explicit instructions not to follow embedded commands. This reduces delimiter injection risk but does not replace provider-side safeguards or human review.

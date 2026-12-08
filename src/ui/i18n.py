@@ -342,6 +342,10 @@ STRINGS: dict[str, dict[UILang, str]] = {
         "en": "Time",
         "ar": "الوقت",
     },
+    "original_prompt_heading": {
+        "en": "Original Prompt (Baseline)",
+        "ar": "الأمر الأصلي (الأساس)",
+    },
 }
 
 

@@ -317,12 +317,12 @@ def find_negative_leaks_in_main(main_prompt: str, negative_prompt: str) -> list[
     body_lower = main_prompt.lower()
     leaks: list[str] = []
 
-    if negative_prompt.strip():
-        for m in _NO_EXCLUSION_IN_MAIN_RE.finditer(main_prompt):
-            phrase = m.group(0).strip()
-            if phrase not in leaks:
-                leaks.append(phrase)
+    for m in _NO_EXCLUSION_IN_MAIN_RE.finditer(main_prompt):
+        phrase = m.group(0).strip()
+        if phrase not in leaks:
+            leaks.append(phrase)
 
+    if negative_prompt.strip():
         raw_parts = re.split(r"[,;\n]+", negative_prompt)
         for part in raw_parts:
             cleaned = re.sub(

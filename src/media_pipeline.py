@@ -9,6 +9,7 @@ import uuid
 
 from src.cache import DiskCache, compute_cache_key
 from src.config import AppConfig
+from src.history import reject_secret_prompt
 from src.llm import (
     AuthenticationFailedError,
     ImageGenerationBlockedError,
@@ -379,10 +380,12 @@ class MediaPrompalexPipeline:
         on_trace: TraceCallback | None = None,
         use_analyzer_cache: bool = True,
         save_run_cache: bool = True,
+        save_checkpoints: bool = True,
         resume_run_id: str | None = None,
         auto_resume: bool = True,
     ) -> MediaOptimizationResult:
         """Run Tier 1 prompt optimization and optional Tier 2 image/keyframe verification."""
+        reject_secret_prompt(raw_idea)
         pipeline_start = time.perf_counter()
         cleaned_idea = raw_idea.strip()
         if not cleaned_idea:
@@ -513,25 +516,26 @@ class MediaPrompalexPipeline:
                     "judge_latency_ms": round(base_eval.judge_latency_ms, 2),
                 },
             )
-            self.cache.save_media_checkpoint(
-                MediaRunCheckpoint(
-                    run_id=run_id,
-                    mode=mode,
-                    cache_key=cache_key,
-                    target_generator=target_generator,
-                    raw_idea=cleaned_idea,
-                    analysis=analysis,
-                    baseline_score=baseline_score,
-                    best_prompt=best_prompt,
-                    best_score=best_score,
-                    no_gain_streak=no_gain_streak,
-                    iterations=iterations,
-                    models_used=models_used,
-                    trace_events=trace_events,
-                    completed=False,
-                    updated_at=datetime.now(UTC).isoformat(),
+            if save_checkpoints:
+                self.cache.save_media_checkpoint(
+                    MediaRunCheckpoint(
+                        run_id=run_id,
+                        mode=mode,
+                        cache_key=cache_key,
+                        target_generator=target_generator,
+                        raw_idea=cleaned_idea,
+                        analysis=analysis,
+                        baseline_score=baseline_score,
+                        best_prompt=best_prompt,
+                        best_score=best_score,
+                        no_gain_streak=no_gain_streak,
+                        iterations=iterations,
+                        models_used=models_used,
+                        trace_events=trace_events,
+                        completed=False,
+                        updated_at=datetime.now(UTC).isoformat(),
+                    )
                 )
-            )
 
         stop_reason = "max_iterations"
         start_iter = len(iterations)
@@ -630,25 +634,26 @@ class MediaPrompalexPipeline:
                 },
             )
 
-            self.cache.save_media_checkpoint(
-                MediaRunCheckpoint(
-                    run_id=run_id,
-                    mode=mode,
-                    cache_key=cache_key,
-                    target_generator=target_generator,
-                    raw_idea=cleaned_idea,
-                    analysis=analysis,
-                    baseline_score=baseline_score,
-                    best_prompt=best_prompt,
-                    best_score=best_score,
-                    no_gain_streak=no_gain_streak,
-                    iterations=iterations,
-                    models_used=models_used,
-                    trace_events=trace_events,
-                    completed=False,
-                    updated_at=datetime.now(UTC).isoformat(),
+            if save_checkpoints:
+                self.cache.save_media_checkpoint(
+                    MediaRunCheckpoint(
+                        run_id=run_id,
+                        mode=mode,
+                        cache_key=cache_key,
+                        target_generator=target_generator,
+                        raw_idea=cleaned_idea,
+                        analysis=analysis,
+                        baseline_score=baseline_score,
+                        best_prompt=best_prompt,
+                        best_score=best_score,
+                        no_gain_streak=no_gain_streak,
+                        iterations=iterations,
+                        models_used=models_used,
+                        trace_events=trace_events,
+                        completed=False,
+                        updated_at=datetime.now(UTC).isoformat(),
+                    )
                 )
-            )
         else:
             if best_score >= self.config.target_train_score:
                 stop_reason = "target_reached"
@@ -720,24 +725,28 @@ class MediaPrompalexPipeline:
         )
         wall_time_s = round(time.perf_counter() - pipeline_start, 3)
 
-        checkpoint_path = self.cache.save_media_checkpoint(
-            MediaRunCheckpoint(
-                run_id=run_id,
-                mode=mode,
-                cache_key=cache_key,
-                target_generator=target_generator,
-                raw_idea=cleaned_idea,
-                analysis=analysis,
-                baseline_score=baseline_score,
-                best_prompt=best_prompt,
-                best_score=best_score,
-                no_gain_streak=no_gain_streak,
-                iterations=iterations,
-                models_used=models_used,
-                trace_events=trace_events,
-                completed=True,
-                updated_at=datetime.now(UTC).isoformat(),
+        checkpoint_path = (
+            self.cache.save_media_checkpoint(
+                MediaRunCheckpoint(
+                    run_id=run_id,
+                    mode=mode,
+                    cache_key=cache_key,
+                    target_generator=target_generator,
+                    raw_idea=cleaned_idea,
+                    analysis=analysis,
+                    baseline_score=baseline_score,
+                    best_prompt=best_prompt,
+                    best_score=best_score,
+                    no_gain_streak=no_gain_streak,
+                    iterations=iterations,
+                    models_used=models_used,
+                    trace_events=trace_events,
+                    completed=True,
+                    updated_at=datetime.now(UTC).isoformat(),
+                )
             )
+            if save_checkpoints
+            else None
         )
 
         video_label = "Video output is not generated or verified." if mode == "video" else ""
@@ -777,7 +786,7 @@ class MediaPrompalexPipeline:
             wall_time_s=wall_time_s,
             analyzer_cache_hit=analyzer_cache_hit,
             resumed_from_checkpoint=resumed_from_checkpoint,
-            checkpoint_path=str(checkpoint_path),
+            checkpoint_path=str(checkpoint_path) if checkpoint_path is not None else "",
             trace_events=trace_events,
         )
 

@@ -4,12 +4,12 @@ Prompalex supports a public demo mode (`PROMPALEX_PUBLIC_DEMO=true`) designed so
 
 ## How Public Demo Mode Works
 
-- **Cached examples by default**: Clicking **Load saved example** loads cached runs offline without any API keys.
+- **Read-only curated example**: Public demo mode loads examples only from `eval/fixtures/public_demo_<mode>.json`. It does not read shared writable caches or resume visitors' runs; pipeline analysis, run, and checkpoint cache writes are disabled.
 - **Session-only visitor keys**: When `PROMPALEX_PUBLIC_DEMO=true`, host/environment `GROQ_API_KEY` and `GEMINI_API_KEY` values are ignored by `AppConfig.resolve_session_keys()` (`src/config.py`). Visitors enter their own keys in the sidebar **Public demo keys (session only)** password fields (`st.session_state`), kept strictly in memory for that browser session and never written to disk, SQLite, export bundles, or logs.
 - **Session-only history**: `get_history_store()` (`src/history.py`) selects `SessionHistoryStore` instead of `SQLiteHistoryStore`, so no `history/prompalex_history.db` file is written on the server.
 - **Per-session live run cap**: `PROMPALEX_PUBLIC_DEMO_MAX_RUNS` (default `5`) caps live **Optimize & Verify** and bundle-rerun executions per browser session (`consume_public_demo_run()` in `app.py`), while cached examples remain unlimited.
 
-> **Important cache note**: `cache/` is git-ignored in `.gitignore`. A clean public cloud deploy starts with an empty `cache/` directory unless you explicitly pre-populate cached snapshots inside your deployment build/container or commit curated fixture JSONs separately.
+> **Important fixture note**: Checked-in Text, Image, Video, and Code examples are read-only and available without API keys. These are illustrative fixtures, not completed live evaluations. `cache/` remains git-ignored and is not used to serve public-demo examples.
 
 ---
 
@@ -27,7 +27,7 @@ Checked against current Streamlit Community Cloud deployment requirements (`requ
    # Optional footer link to your public GitHub repo:
    # PROMPALEX_REPO_URL = "https://github.com/<your-handle>/prompalex"
    ```
-5. Note on Code Mode: Streamlit Community Cloud containers do not provide a Docker daemon, so the `--docker` Code Mode toggle cannot launch Docker containers there; only best-effort subprocess checking (`python -I`, AST gate, 5s timeout) is available. Disable or avoid untrusted arbitrary code execution if deploying publicly.
+5. Code Mode requires a reachable Docker daemon. Streamlit Community Cloud does not provide one, so Code Mode is disabled there.
 
 ---
 

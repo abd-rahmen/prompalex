@@ -1,16 +1,20 @@
-"""AST safety scanner and isolated subprocess / optional Docker sandbox for untrusted Python code."""
+"""AST safety scanner and Docker sandbox for untrusted Python code."""
 
 from __future__ import annotations
 
 import ast
 from dataclasses import dataclass, field
 import json
+import math
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
+import threading
+from typing import Any
+import uuid
 
 from src.config import AppConfig
 from src.schemas import CodeCaseRunResult, CodeHardChecks, CodeTestCase
@@ -82,8 +86,11 @@ FORBIDDEN_ATTRS: frozenset[str] = frozenset(
 
 _CODE_BLOCK_RE = re.compile(r"```(?:python|py)?\s*\n(.*?)```", re.DOTALL | re.IGNORECASE)
 _UNCLOSED_FENCE_RE = re.compile(r"^```(?:python|py)?\s*\n(.*)$", re.DOTALL | re.IGNORECASE)
+MAX_SANDBOX_PIDS = 256
+SANDBOX_UID = 65532
 
 _HARNESS_SOURCE = """
+import contextlib
 import copy
 import json
 import math
@@ -120,16 +127,16 @@ def _safe_json_val(val):
         return repr(val)
 
 def main():
-    with open("cases.json", "r", encoding="utf-8") as f:
-        payload = json.load(f)
+    payload = json.load(sys.stdin)
     func_name = payload["function_name"]
     cases = payload["cases"]
     try:
-        import solution
+        with contextlib.redirect_stdout(sys.stderr):
+            import solution
+            fn = getattr(solution, func_name, None)
     except Exception as exc:
         print(json.dumps({"import_error": f"{type(exc).__name__}: {exc}", "results": []}))
         return
-    fn = getattr(solution, func_name, None)
     if fn is None or not callable(fn):
         print(json.dumps({"import_error": f"Function '{func_name}' not found or not callable", "results": []}))
         return
@@ -139,7 +146,8 @@ def main():
         args = copy.deepcopy(c["args"])
         expected = c["expected"]
         try:
-            actual = fn(*args)
+            with contextlib.redirect_stdout(sys.stderr):
+                actual = fn(*args)
             ok = _values_equal(actual, expected)
             err = "" if ok else f"Expected {expected!r}, got {actual!r}"
             results.append({
@@ -170,6 +178,24 @@ if __name__ == "__main__":
 
 class SandboxUnavailableError(RuntimeError):
     """Raised when the requested sandbox runner (e.g. Docker) is not available."""
+
+
+def docker_available() -> bool:
+    """Return whether Docker CLI and daemon are available to run untrusted Code Mode."""
+    docker = shutil.which("docker")
+    if docker is None:
+        return False
+    try:
+        proc = subprocess.run(
+            [docker, "info", "--format", "{{.ServerVersion}}"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=3.0,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return proc.returncode == 0 and bool(proc.stdout.strip())
 
 
 @dataclass
@@ -328,36 +354,71 @@ def scan_python_code(
     no_forbidden = len(safety_violations) == 0
     violations.extend(dict.fromkeys(safety_violations))
 
-    # 4. Top-level side effects (prints, inputs, top-level execution)
+    # 4. Definition-time and top-level expressions are quality checks, not isolation.
     side_effects: list[str] = []
+
+    def contains_call(node: ast.AST | None) -> bool:
+        return node is not None and any(isinstance(child, ast.Call) for child in ast.walk(node))
+
+    def check_definition_time(stmt: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> None:
+        if stmt.decorator_list:
+            side_effects.append("Definition-time decorator execution detected")
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            defaults = [*stmt.args.defaults, *(value for value in stmt.args.kw_defaults if value)]
+            defaults.extend(
+                arg.annotation
+                for arg in [*stmt.args.posonlyargs, *stmt.args.args, *stmt.args.kwonlyargs]
+                if arg.annotation is not None
+            )
+            if stmt.returns is not None:
+                defaults.append(stmt.returns)
+            if any(contains_call(expression) for expression in defaults):
+                side_effects.append("Definition-time default or annotation call detected")
+        else:
+            if any(contains_call(base) for base in stmt.bases) or any(
+                contains_call(keyword.value) for keyword in stmt.keywords
+            ):
+                side_effects.append("Definition-time class base or keyword call detected")
+            for class_stmt in stmt.body:
+                if isinstance(class_stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    check_definition_time(class_stmt)
+                elif isinstance(class_stmt, (ast.Import, ast.ImportFrom, ast.Pass)):
+                    continue
+                elif isinstance(class_stmt, ast.Expr):
+                    if not (
+                        isinstance(class_stmt.value, ast.Constant)
+                        and isinstance(class_stmt.value.value, str)
+                    ):
+                        side_effects.append("Executable expression in top-level class body")
+                elif isinstance(class_stmt, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+                    value = getattr(class_stmt, "value", None)
+                    if contains_call(value):
+                        side_effects.append("Call in top-level class body assignment")
+                else:
+                    side_effects.append(
+                        f"Executable '{type(class_stmt).__name__}' in top-level class body"
+                    )
+
     for stmt in tree.body:
         if isinstance(
             stmt,
             (
                 ast.Import,
                 ast.ImportFrom,
-                ast.FunctionDef,
-                ast.AsyncFunctionDef,
-                ast.ClassDef,
                 ast.Pass,
             ),
         ):
             continue
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            check_definition_time(stmt)
+            continue
         if isinstance(stmt, ast.Expr):
             if isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str):
                 continue  # module docstring
-            if isinstance(stmt.value, ast.Call):
-                side_effects.append("Top-level function call / print / input detected")
-            else:
-                side_effects.append("Top-level expression side effect detected")
+            side_effects.append("Top-level executable expression detected")
         elif isinstance(stmt, (ast.Assign, ast.AnnAssign)):
-            val = stmt.value
-            if val is not None and any(isinstance(n, ast.Call) for n in ast.walk(val)):
-                # Allow simple typing constructors? Flag print/input or arbitrary calls
-                for n in ast.walk(val):
-                    if isinstance(n, ast.Call) and isinstance(n.func, ast.Name):
-                        if n.func.id in {"print", "input"}:
-                            side_effects.append(f"Top-level '{n.func.id}()' side effect")
+            if contains_call(stmt.value):
+                side_effects.append("Call in top-level assignment")
         elif isinstance(stmt, ast.If):
             # Reject top-level executable if-blocks unless strictly empty main guard
             is_main_guard = (
@@ -386,7 +447,11 @@ def scan_python_code(
         no_forbidden,
         no_top_level_side_effects,
     ]
-    score = round(hard_weight * (sum(1 for c in passed_checks if c) / len(passed_checks)), 2)
+    score = (
+        0.0
+        if not single_code_block
+        else round(hard_weight * (sum(1 for c in passed_checks if c) / len(passed_checks)), 2)
+    )
 
     return CodeHardChecks(
         compiles=compiles,
@@ -403,20 +468,33 @@ def build_docker_command(
     work_dir: Path,
     image: str,
     *,
+    container_name: str | None = None,
     memory: str = "256m",
     cpus: str = "1.0",
+    pids_limit: int = 64,
 ) -> list[str]:
     """Construct the hardened Docker command for running untrusted candidate code."""
-    return [
+    if not 1 <= pids_limit <= MAX_SANDBOX_PIDS:
+        raise ValueError(f"pids_limit must be between 1 and {MAX_SANDBOX_PIDS}")
+    command = [
         "docker",
         "run",
-        "--rm",
         "--network",
         "none",
         "--read-only",
+        "--user",
+        f"{SANDBOX_UID}:{SANDBOX_UID}",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges:true",
+        "--pids-limit",
+        str(pids_limit),
         "--tmpfs",
-        "/tmp:rw,noexec,nosuid,size=64m",
+        f"/tmp:rw,noexec,nosuid,size=64m,uid={SANDBOX_UID},gid={SANDBOX_UID}",
         "--memory",
+        memory,
+        "--memory-swap",
         memory,
         "--cpus",
         cpus,
@@ -429,6 +507,220 @@ def build_docker_command(
         "-I",
         "/work/_harness.py",
     ]
+    if container_name:
+        command[2:2] = ["--name", container_name]
+    return command
+
+
+def _run_bounded(
+    command: list[str],
+    *,
+    cwd: Path,
+    env: dict[str, str],
+    input_bytes: bytes,
+    timeout_s: float,
+    max_output_bytes: int,
+) -> tuple[int, bytes, bytes, bool, bool]:
+    """Run a process while retaining at most max_output_bytes across both streams."""
+    proc = subprocess.Popen(
+        command,
+        cwd=str(cwd),
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    output = {"stdout": bytearray(), "stderr": bytearray()}
+    output_size = 0
+    lock = threading.Lock()
+    exceeded = threading.Event()
+    reader_errors: list[Exception] = []
+
+    def drain(name: str, stream) -> None:
+        nonlocal output_size
+        try:
+            while chunk := stream.read(4096):
+                with lock:
+                    available = max_output_bytes - output_size
+                    if available > 0:
+                        output[name].extend(chunk[:available])
+                        output_size += min(len(chunk), available)
+                    if len(chunk) > available:
+                        exceeded.set()
+                if exceeded.is_set():
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
+        except Exception as exc:
+            with lock:
+                reader_errors.append(exc)
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+    readers = [
+        threading.Thread(target=drain, args=("stdout", proc.stdout), daemon=True),
+        threading.Thread(target=drain, args=("stderr", proc.stderr), daemon=True),
+    ]
+    timed_out = False
+    try:
+        for reader in readers:
+            reader.start()
+        try:
+            proc.stdin.write(input_bytes)
+            proc.stdin.flush()
+            proc.stdin.close()
+        except (BrokenPipeError, OSError):
+            raise RuntimeError("Sandbox process failed while receiving test data") from None
+        try:
+            proc.wait(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            proc.kill()
+            proc.wait()
+    finally:
+        if proc.poll() is None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            proc.wait()
+        for reader in readers:
+            if reader.ident is not None:
+                reader.join()
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            if stream is not None:
+                stream.close()
+    if reader_errors:
+        raise RuntimeError("Sandbox process failed while collecting output") from None
+    return (
+        proc.returncode,
+        bytes(output["stdout"]),
+        bytes(output["stderr"]),
+        timed_out,
+        exceeded.is_set(),
+    )
+
+
+def _remove_timed_out_container(name: str, env: dict[str, str]) -> str:
+    """Force-remove a named container after either successful or failed execution."""
+    try:
+        cleanup = subprocess.run(
+            ["docker", "rm", "--force", "--volumes", name],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=5.0,
+            check=False,
+            env=env,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "Container cleanup failed; Docker may retain a stopped container."
+    if cleanup.returncode != 0:
+        return "Container cleanup failed; Docker may retain a stopped container."
+    return ""
+
+
+def _parse_harness_output(
+    stdout_text: str,
+    cases: list[CodeTestCase],
+) -> list[CodeCaseRunResult]:
+    def reject_constant(value: str) -> None:
+        raise ValueError(f"Non-standard JSON constant: {value}")
+
+    def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Harness JSON contains a duplicate object key")
+            result[key] = value
+        return result
+
+    def values_match(actual: Any, expected: Any) -> bool:
+        if isinstance(expected, bool):
+            return isinstance(actual, bool) and actual is expected
+        if isinstance(actual, bool):
+            return False
+        if isinstance(expected, (int, float)) and isinstance(actual, (int, float)):
+            return math.isclose(float(actual), float(expected), rel_tol=1e-6, abs_tol=1e-6)
+        if isinstance(expected, list) and isinstance(actual, list):
+            return len(actual) == len(expected) and all(
+                values_match(got, wanted) for got, wanted in zip(actual, expected, strict=True)
+            )
+        if isinstance(expected, dict) and isinstance(actual, dict):
+            return set(actual) == set(expected) and all(
+                values_match(actual[key], expected[key]) for key in expected
+            )
+        return actual == expected
+
+    def submitted_values_match(actual: Any, expected: Any) -> bool:
+        try:
+            return json.dumps(
+                actual, ensure_ascii=False, allow_nan=False, sort_keys=True
+            ) == json.dumps(expected, ensure_ascii=False, allow_nan=False, sort_keys=True)
+        except (TypeError, ValueError):
+            return False
+
+    try:
+        parsed = json.loads(
+            stdout_text,
+            object_pairs_hook=unique_object,
+            parse_constant=reject_constant,
+        )
+    except json.JSONDecodeError:
+        raise ValueError("Harness output was not one complete JSON document") from None
+    if not isinstance(parsed, dict) or set(parsed) != {"import_error", "results"}:
+        raise ValueError("Harness output has an unexpected structure")
+    if not isinstance(parsed["import_error"], str) or not isinstance(parsed["results"], list):
+        raise ValueError("Harness output fields have invalid types")
+    if parsed["import_error"]:
+        raise ValueError("Candidate module failed to load inside the sandbox")
+
+    raw_results = parsed["results"]
+    if len(raw_results) != len(cases):
+        raise ValueError("Harness returned an incomplete or unexpected number of results")
+
+    expected_ids = [case.id for case in cases]
+    actual_ids: list[str] = []
+    results: list[CodeCaseRunResult] = []
+    row_keys = {"case_id", "args", "expected", "actual", "passed", "error", "elapsed_ms"}
+    cases_by_id = {case.id: case for case in cases}
+    for row in raw_results:
+        if not isinstance(row, dict) or set(row) != row_keys:
+            raise ValueError("Harness returned a malformed test result")
+        case_id = row["case_id"]
+        if not isinstance(case_id, str) or case_id not in cases_by_id:
+            raise ValueError("Harness returned an unexpected test case ID")
+        actual_ids.append(case_id)
+        case = cases_by_id[case_id]
+        if not submitted_values_match(row["args"], case.args) or not submitted_values_match(
+            row["expected"], case.expected
+        ):
+            raise ValueError("Harness result did not match the submitted test case")
+        if not isinstance(row["passed"], bool) or not isinstance(row["error"], str):
+            raise ValueError("Harness result fields have invalid types")
+        elapsed_ms = row["elapsed_ms"]
+        if (
+            isinstance(elapsed_ms, bool)
+            or not isinstance(elapsed_ms, (int, float))
+            or not math.isfinite(elapsed_ms)
+            or elapsed_ms < 0
+        ):
+            raise ValueError("Harness result has an invalid elapsed time")
+        if row["passed"] and row["error"]:
+            raise ValueError("Passing harness result included an error")
+        if row["passed"] and not values_match(row["actual"], case.expected):
+            raise ValueError("Passing harness result did not match the expected value")
+        if not row["passed"] and not row["error"]:
+            raise ValueError("Failed harness result omitted its error")
+        results.append(CodeCaseRunResult(**row))
+
+    if len(set(actual_ids)) != len(actual_ids):
+        raise ValueError("Harness returned duplicate test case IDs")
+    if actual_ids != expected_ids:
+        raise ValueError("Harness result IDs did not match submitted test cases")
+    return results
 
 
 def run_code_in_sandbox(
@@ -440,118 +732,98 @@ def run_code_in_sandbox(
     use_docker: bool = False,
 ) -> SandboxRunOutput:
     """Execute candidate Python code against data test cases in an isolated temp dir."""
+    if not use_docker:
+        raise SandboxUnavailableError(
+            "Code Mode requires Docker because subprocess execution is not a security boundary."
+        )
     if not cases:
         return SandboxRunOutput(error="No test cases provided")
+    case_ids = [case.id for case in cases]
+    if len(set(case_ids)) != len(case_ids):
+        return SandboxRunOutput(total_count=len(cases), error="Test case IDs must be unique")
 
     with tempfile.TemporaryDirectory(prefix="prompalex_code_") as tmp:
         tmp_path = Path(tmp)
         (tmp_path / "solution.py").write_text(code, encoding="utf-8")
-        (tmp_path / "_harness.py").write_text(_HARNESS_SOURCE, encoding="utf-8")
         cases_payload = {
             "function_name": func_name,
             "cases": [{"id": c.id, "args": c.args, "expected": c.expected} for c in cases],
         }
-        (tmp_path / "cases.json").write_text(
-            json.dumps(cases_payload, ensure_ascii=False), encoding="utf-8"
-        )
+        (tmp_path / "_harness.py").write_text(_HARNESS_SOURCE, encoding="utf-8")
 
-        if use_docker:
-            if shutil.which("docker") is None:
-                raise SandboxUnavailableError(
-                    "Docker CLI not found in PATH; install Docker or omit --docker to use subprocess sandbox."
-                )
-            cmd = build_docker_command(tmp_path, config.code_docker_image)
-        else:
-            cmd = [sys.executable, "-I", str(tmp_path / "_harness.py")]
-
-        try:
-            proc = subprocess.run(
-                cmd,
-                cwd=str(tmp_path),
-                env={"PYTHONIOENCODING": "utf-8"},
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                timeout=config.code_sandbox_timeout_seconds,
+        if not docker_available():
+            raise SandboxUnavailableError(
+                "Docker CLI not found in PATH; install Docker to use Code Mode."
             )
-        except subprocess.TimeoutExpired:
-            return SandboxRunOutput(
-                case_results=[
-                    CodeCaseRunResult(
-                        case_id=c.id,
-                        args=c.args,
-                        expected=c.expected,
-                        actual=None,
-                        passed=False,
+        container_name = f"prompalex-{uuid.uuid4().hex}"
+        cmd = build_docker_command(
+            tmp_path,
+            config.code_docker_image,
+            container_name=container_name,
+            pids_limit=config.code_sandbox_pids_limit,
+        )
+        child_env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+        result: SandboxRunOutput
+        try:
+            try:
+                (
+                    returncode,
+                    raw_stdout_bytes,
+                    _raw_stderr_bytes,
+                    timed_out,
+                    output_exceeded,
+                ) = _run_bounded(
+                    cmd,
+                    cwd=tmp_path,
+                    env=child_env,
+                    input_bytes=json.dumps(cases_payload, ensure_ascii=False).encode("utf-8"),
+                    timeout_s=config.code_sandbox_timeout_seconds,
+                    max_output_bytes=config.code_sandbox_max_output_bytes,
+                )
+                if timed_out:
+                    result = SandboxRunOutput(
+                        total_count=len(cases),
+                        timed_out=True,
                         error=f"Execution timed out after {config.code_sandbox_timeout_seconds:.1f}s",
                     )
-                    for c in cases
-                ],
-                passed_count=0,
-                total_count=len(cases),
-                timed_out=True,
-                error=f"Execution timed out after {config.code_sandbox_timeout_seconds:.1f}s",
-            )
-        except OSError as exc:
-            return SandboxRunOutput(
-                total_count=len(cases),
-                error=f"Sandbox launch error: {exc}",
-            )
-
-        max_bytes = config.code_sandbox_max_output_bytes
-        raw_stdout_bytes = (proc.stdout or b"")[:max_bytes]
-        raw_stderr_bytes = (proc.stderr or b"")[:max_bytes]
-        stdout_text = raw_stdout_bytes.decode("utf-8", errors="replace").strip()
-        stderr_text = raw_stderr_bytes.decode("utf-8", errors="replace").strip()
-
-        if len(proc.stdout or b"") > max_bytes:
-            return SandboxRunOutput(
-                total_count=len(cases),
-                error=f"Output exceeded {max_bytes} byte limit",
-                raw_stdout=stdout_text,
-            )
-
-        if proc.returncode != 0 and not stdout_text:
-            return SandboxRunOutput(
-                total_count=len(cases),
-                error=stderr_text or f"Child exited with status {proc.returncode}",
-            )
-
-        last_line = stdout_text.splitlines()[-1] if stdout_text else ""
-        try:
-            parsed = json.loads(last_line)
-        except json.JSONDecodeError:
-            return SandboxRunOutput(
-                total_count=len(cases),
-                error=f"Malformed harness output: {stdout_text[:200]} {stderr_text[:200]}".strip(),
-                raw_stdout=stdout_text,
-            )
-
-        if parsed.get("import_error"):
-            err_msg = str(parsed["import_error"])
-            return SandboxRunOutput(
-                case_results=[
-                    CodeCaseRunResult(
-                        case_id=c.id,
-                        args=c.args,
-                        expected=c.expected,
-                        actual=None,
-                        passed=False,
-                        error=err_msg,
+                elif output_exceeded:
+                    result = SandboxRunOutput(
+                        total_count=len(cases),
+                        error=f"Output exceeded {config.code_sandbox_max_output_bytes} byte limit",
                     )
-                    for c in cases
-                ],
-                passed_count=0,
-                total_count=len(cases),
-                error=err_msg,
-            )
+                elif returncode != 0:
+                    result = SandboxRunOutput(
+                        total_count=len(cases),
+                        error=f"Sandbox process exited with status {returncode}",
+                    )
+                else:
+                    stdout_text = raw_stdout_bytes.decode("utf-8", errors="strict")
+                    results = _parse_harness_output(stdout_text, cases)
+                    result = SandboxRunOutput(
+                        case_results=results,
+                        passed_count=sum(1 for case_result in results if case_result.passed),
+                        total_count=len(cases),
+                        raw_stdout=stdout_text,
+                    )
+            except UnicodeDecodeError:
+                result = SandboxRunOutput(
+                    total_count=len(cases),
+                    error="Sandbox output was not valid UTF-8",
+                )
+            except ValueError as exc:
+                result = SandboxRunOutput(total_count=len(cases), error=str(exc))
+            except Exception:
+                result = SandboxRunOutput(
+                    total_count=len(cases),
+                    error="Sandbox process launch, communication, or output collection failed",
+                )
+        finally:
+            try:
+                cleanup_error = _remove_timed_out_container(container_name, child_env)
+            except Exception:
+                cleanup_error = "Container cleanup failed; Docker may retain a stopped container."
 
-        results = [CodeCaseRunResult(**item) for item in parsed.get("results", [])]
-        passed_count = sum(1 for r in results if r.passed)
-        return SandboxRunOutput(
-            case_results=results,
-            passed_count=passed_count,
-            total_count=len(cases),
-            timed_out=False,
-            error="",
-            raw_stdout=stdout_text,
-        )
+        if cleanup_error:
+            combined_error = f"{result.error}; {cleanup_error}" if result.error else cleanup_error
+            return SandboxRunOutput(total_count=len(cases), error=combined_error)
+        return result

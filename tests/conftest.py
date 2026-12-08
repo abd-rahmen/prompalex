@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+import sys
 from typing import TypeVar
 
 from pydantic import BaseModel
+import pytest
 
 from src.config import AppConfig
 from src.llm import ImageGenerationResponse
@@ -146,6 +148,9 @@ class MockLLMClient:
         self._counts[role] = idx + 1
         return idx
 
+    async def aclose(self) -> None:
+        return None
+
     async def generate_text(
         self,
         *,
@@ -261,9 +266,9 @@ class MockLLMClient:
                         system_prompt, user_prompt, call_idx
                     )
                 else:
-                    cand = user_prompt.split("<candidate_prompt>\n", 1)[1].rsplit(
-                        "\n</candidate_prompt>", 1
-                    )[0]
+                    import json
+
+                    cand = json.loads(user_prompt)["candidate_prompt"]
                     is_structured = "Subject:" in cand and "Lighting:" in cand
                     mp_payload = MediaPromptJudgePayload(
                         verdicts=[
@@ -291,10 +296,7 @@ class MockLLMClient:
             else:
                 import json
 
-                start_tag = "<cases_json>\n"
-                end_tag = "\n</cases_json>"
-                raw_json = user_prompt.split(start_tag, 1)[1].rsplit(end_tag, 1)[0]
-                cases = json.loads(raw_json)
+                cases = json.loads(user_prompt)["cases"]
                 verdicts_list = []
                 for item in cases:
                     out = item["model_output"]
@@ -569,3 +571,25 @@ def make_test_config(tmp_path) -> AppConfig:
         llm_backoff_base_seconds=0.01,
         llm_backoff_max_seconds=0.05,
     )
+
+
+@pytest.fixture
+def local_docker(monkeypatch):
+    """Run safe test snippets locally while exercising Docker-only application paths."""
+    import src.code_pipeline as code_pipeline
+    import src.code_sandbox as code_sandbox
+    import src.ui.input_panel as input_panel
+
+    monkeypatch.setattr(code_pipeline, "docker_available", lambda: True)
+    monkeypatch.setattr(code_sandbox, "docker_available", lambda: True)
+    monkeypatch.setattr(input_panel, "docker_available", lambda: True)
+    monkeypatch.setattr(
+        code_sandbox,
+        "build_docker_command",
+        lambda work_dir, _image, **_kwargs: [
+            sys.executable,
+            "-I",
+            str(work_dir / "_harness.py"),
+        ],
+    )
+    monkeypatch.setattr(code_sandbox, "_remove_timed_out_container", lambda _name, _env: "")

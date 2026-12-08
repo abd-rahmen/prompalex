@@ -1,0 +1,56 @@
+{
+  "run_id": "curated-public-demo-video",
+  "mode": "video",
+  "cache_key": "curated-public-demo-video",
+  "raw_idea": "A paper boat sails through a rain puddle and finds a sunny garden.",
+  "best_prompt": "Shot 1 (3s): Close tracking shot of a small paper boat drifting across a rain puddle, ripples moving gently. Shot 2 (3s): The boat passes beneath a leaf as the rain clears, camera tilts toward warm sunlight. Shot 3 (3s): The boat reaches a bright garden, slow pullback reveals flowers and a calm sky.",
+  "target_generator": "generic",
+  "assumptions": [],
+  "structured_prompt": {
+    "main_prompt": "Shot 1 (3s): Close tracking shot of a small paper boat drifting across a rain puddle, ripples moving gently. Shot 2 (3s): The boat passes beneath a leaf as the rain clears, camera tilts toward warm sunlight. Shot 3 (3s): The boat reaches a bright garden, slow pullback reveals flowers and a calm sky.",
+    "negative_prompt": "text, watermark, abrupt cuts",
+    "settings": {"aspect_ratio": "16:9", "duration": "9s", "generator_profile": "generic"}
+  },
+  "variants": [],
+  "selected_variant": "balanced",
+  "baseline_score": 0.0,
+  "best_score": 0.0,
+  "score_gain": 0.0,
+  "analysis": {
+    "subject": "A paper boat",
+    "action": "sailing from a rain puddle to a sunny garden",
+    "setting": "a puddle beside a garden",
+    "style": "gentle cinematic storybook",
+    "lighting": "overcast shifting to warm sunlight",
+    "camera_shot": "close tracking shot followed by a pullback",
+    "mood": "hopeful and calm",
+    "aspect_ratio": "16:9",
+    "duration": "9s",
+    "camera_movement": "tracking, tilt, then slow pullback",
+    "shot_list": [
+      {
+        "shot_number": 1,
+        "duration": "3s",
+        "description": "A small paper boat drifts across a rain puddle.",
+        "camera_movement": "close tracking"
+      },
+      {
+        "shot_number": 2,
+        "duration": "3s",
+        "description": "The boat passes under a leaf as the rain clears.",
+        "camera_movement": "gentle tilt"
+      },
+      {
+        "shot_number": 3,
+        "duration": "3s",
+        "description": "The boat reaches a sunny garden among flowers.",
+        "camera_movement": "slow pullback"
+      }
+    ],
+    "mode": "video"
+  },
+  "iterations": [],
+  "tier1_label": "Curated video prompt example. Video output is not generated or verified.",
+  "video_label": "Video output is not generated or verified.",
+  "stop_reason": "curated_example"
+}

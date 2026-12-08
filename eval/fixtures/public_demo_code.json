@@ -1,0 +1,25 @@
+{
+  "run_id": "curated-public-demo-code",
+  "cache_key": "curated-public-demo-code",
+  "raw_request": "Write a Python function that adds two numbers.",
+  "best_prompt": "Implement add_numbers(a, b) to return the sum of its inputs.",
+  "baseline_train_score": 0.0,
+  "best_train_score": 0.0,
+  "analysis": {
+    "spec": {
+      "function_name": "add_numbers",
+      "signature": "def add_numbers(a, b):",
+      "behavior_summary": "Return the sum of two numeric inputs."
+    }
+  },
+  "validation": {
+    "reference_code": "",
+    "reference_model": "curated_example",
+    "message": "Curated example only. No candidate code was executed."
+  },
+  "iterations": [],
+  "stop_reason": "curated_example",
+  "status_message": "Curated example only. No candidate code was executed.",
+  "verification_label": "Demo fixture - not verified",
+  "used_docker": false
+}

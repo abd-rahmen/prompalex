@@ -25,9 +25,9 @@ def _honesty_line(
         n_hold = len(result.analysis.holdout_cases)
         total = n_train + n_hold
         return (
-            f"Verified on {total} tests, {n_hold} hidden. Tests are LLM-generated and can be wrong."
+            f"Verified on {total} tests ({n_train} train + {n_hold} hidden holdout cases never used during optimization). Tests are LLM-generated and can be wrong."
             if lang == "en"
-            else f"تم التحقق عبر {total} اختبارات ({n_hold} مخفية). الاختبارات مولدة آلياً وقد تخطئ."
+            else f"تم التحقق عبر {total} اختبارات ({n_train} تدريب + {n_hold} اختبارات مخفية لم تُستخدم أثناء التحسين). الاختبارات مولدة آلياً وقد تخطئ."
         )
     if isinstance(result, CodeOptimizationResult):
         n_train = len(result.validation.validated_train)

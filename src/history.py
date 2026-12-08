@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import MutableMapping
+from collections.abc import Iterator, MutableMapping
+from contextlib import contextmanager
 from datetime import UTC, datetime
 import json
 from pathlib import Path
@@ -27,6 +28,11 @@ _SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("Google API key pattern (AIza...)", re.compile(r"AIza[0-9A-Za-z_-]{4,}")),
     ("Groq API key pattern (gsk_...)", re.compile(r"gsk_[0-9A-Za-z_-]{4,}")),
     ("API key pattern (sk-...)", re.compile(r"(?:^|[\s\"'=:(\[,])(sk-[0-9A-Za-z_-]{6,})")),
+    ("AWS access key pattern (AKIA...)", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    (
+        "GitHub token pattern (ghp_... or github_pat_...)",
+        re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"),
+    ),
     (
         "API key assignment pattern",
         re.compile(
@@ -62,6 +68,15 @@ def detect_secret_pattern(text: str) -> str | None:
     return None
 
 
+def reject_secret_prompt(text: str) -> None:
+    """Prevent credential-like prompts from being sent to a provider or persisted."""
+    matched = detect_secret_pattern(text)
+    if matched:
+        raise SecretDetectedInPromptError(
+            f"Refused to process prompt: matched {matched}. Remove credentials first."
+        )
+
+
 def default_title_from_prompt(raw_prompt: str, max_words: int = 8, max_chars: int = 64) -> str:
     """Build a short editable title from the first words of raw_prompt."""
     words = raw_prompt.strip().split()
@@ -86,6 +101,17 @@ def _strip_secret_fields(obj: Any) -> Any:
     if isinstance(obj, list):
         return [_strip_secret_fields(item) for item in obj]
     return obj
+
+
+def _iter_string_values(value: Any) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _iter_string_values(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _iter_string_values(item)
 
 
 class HistoryVersion(BaseModel):
@@ -332,6 +358,12 @@ def build_history_record(
             )
 
     clean_payload = _strip_secret_fields(result.model_dump(mode="json"))
+    for txt in _iter_string_values(clean_payload):
+        matched = detect_secret_pattern(txt)
+        if matched:
+            raise SecretDetectedInPromptError(
+                f"Refused to save run to history: result content matched {matched}."
+            )
     # Re-ensure run_id stays distinct if saved multiple times for different runs
     return HistoryRunRecord(
         run_id=result.run_id,
@@ -365,7 +397,7 @@ def deserialize_result_from_record(record: HistoryRunRecord) -> AnyOptimizationR
 
 
 def _validate_record_secrets(record: HistoryRunRecord) -> None:
-    for txt in [record.raw_prompt, record.final_prompt, *(v.prompt_text for v in record.versions)]:
+    for txt in _iter_string_values(record.model_dump(mode="json")):
         matched = detect_secret_pattern(txt)
         if matched:
             raise SecretDetectedInPromptError(
@@ -392,6 +424,7 @@ class HistoryStore(Protocol):
         query: str = "",
         mode: RunMode | None = None,
         include_cached_demo: bool = True,
+        limit: int | None = None,
     ) -> list[HistoryRunRecord]: ...
 
     def get_run(self, run_id: str) -> HistoryRunRecord | None: ...
@@ -470,8 +503,17 @@ class SQLiteHistoryStore:
         conn.row_factory = sqlite3.Row
         return conn
 
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
+        conn = self._connect()
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
     def _init_db(self) -> None:
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS runs (
@@ -505,7 +547,7 @@ class SQLiteHistoryStore:
         )
         models_json = json.dumps(rec.models_used, ensure_ascii=False)
         result_json = json.dumps(_strip_secret_fields(rec.result_payload), ensure_ascii=False)
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute(
                 """
                 INSERT INTO runs (
@@ -601,18 +643,37 @@ class SQLiteHistoryStore:
         query: str = "",
         mode: RunMode | None = None,
         include_cached_demo: bool = True,
+        limit: int | None = None,
     ) -> list[HistoryRunRecord]:
-        with self._connect() as conn:
-            rows = conn.execute("SELECT * FROM runs ORDER BY timestamp DESC").fetchall()
+        if limit is not None and limit < 1:
+            raise ValueError("limit must be positive")
+        clauses: list[str] = []
+        params: list[Any] = []
+        if mode is not None:
+            clauses.append("mode = ?")
+            params.append(mode)
+        if not include_cached_demo:
+            clauses.append("is_cached_demo = 0")
+        if query.strip():
+            clauses.append(
+                "instr(lower(title || ' ' || mode || ' ' || raw_prompt || ' ' || "
+                "final_prompt || ' ' || stop_reason || ' ' || models_json), lower(?)) > 0"
+            )
+            params.append(query.strip())
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        limit_sql = " LIMIT ?" if limit is not None else ""
+        if limit is not None:
+            params.append(limit)
+        with self._connection() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM runs {where_sql} ORDER BY timestamp DESC{limit_sql}",
+                params,
+            ).fetchall()
         records = [self._row_to_record(row) for row in rows]
-        return [
-            r
-            for r in records
-            if _matches_filter(r, query=query, mode=mode, include_cached_demo=include_cached_demo)
-        ]
+        return records
 
     def get_run(self, run_id: str) -> HistoryRunRecord | None:
-        with self._connect() as conn:
+        with self._connection() as conn:
             row = conn.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
         return self._row_to_record(row) if row is not None else None
 
@@ -623,19 +684,19 @@ class SQLiteHistoryStore:
         matched = detect_secret_pattern(cleaned)
         if matched:
             raise SecretDetectedInPromptError(f"Refused title change: matched {matched}.")
-        with self._connect() as conn:
+        with self._connection() as conn:
             cur = conn.execute("UPDATE runs SET title = ? WHERE run_id = ?", (cleaned, run_id))
             conn.commit()
             return cur.rowcount > 0
 
     def delete_run(self, run_id: str) -> bool:
-        with self._connect() as conn:
+        with self._connection() as conn:
             cur = conn.execute("DELETE FROM runs WHERE run_id = ?", (run_id,))
             conn.commit()
             return cur.rowcount > 0
 
     def delete_all(self) -> int:
-        with self._connect() as conn:
+        with self._connection() as conn:
             cur = conn.execute("DELETE FROM runs")
             conn.commit()
             return cur.rowcount
@@ -709,13 +770,17 @@ class SessionHistoryStore:
         query: str = "",
         mode: RunMode | None = None,
         include_cached_demo: bool = True,
+        limit: int | None = None,
     ) -> list[HistoryRunRecord]:
+        if limit is not None and limit < 1:
+            raise ValueError("limit must be positive")
         records = sorted(self._records(), key=lambda r: r.timestamp, reverse=True)
-        return [
+        filtered = [
             r
             for r in records
             if _matches_filter(r, query=query, mode=mode, include_cached_demo=include_cached_demo)
         ]
+        return filtered if limit is None else filtered[:limit]
 
     def get_run(self, run_id: str) -> HistoryRunRecord | None:
         return next((r for r in self._records() if r.run_id == run_id), None)

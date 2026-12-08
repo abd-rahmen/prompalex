@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping, MutableMapping
+import logging
 from pathlib import Path
 import queue
 import threading
@@ -14,11 +15,12 @@ import streamlit as st
 
 from src.cache import DiskCache, compute_cache_key
 from src.code_pipeline import CodePrompalexPipeline
-from src.config import AppConfig, load_config
+from src.config import MAX_IMPORT_UPLOAD_BYTES, AppConfig, load_config
 from src.export import load_export_bundle, rerun_export_bundle
 from src.history import (
     HistoryStore,
     SecretDetectedInPromptError,
+    detect_secret_pattern,
     get_history_store,
 )
 from src.llm import MultiProviderLLMClient
@@ -46,6 +48,8 @@ from src.ui.result import (
 )
 from src.ui.sidebar import render_sidebar
 from src.ui.timeline import format_friendly_error, render_timeline_html
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "_pick_adversarial_proof",
@@ -118,30 +122,48 @@ def _run_with_live_trace(
     def _worker() -> None:
         try:
             llm = MultiProviderLLMClient(config)
-            if mode == "text":
-                pipeline = PrompalexPipeline(llm, config)
-                res: Any = asyncio.run(pipeline.run(raw_input, on_trace=_on_trace))
-            elif mode == "code":
-                code_pipeline = CodePrompalexPipeline(llm, config)
-                res = asyncio.run(
-                    code_pipeline.run(
-                        raw_input,
-                        use_docker=use_docker,
-                        on_trace=_on_trace,
-                    )
-                )
-            else:
-                media_pipeline = MediaPrompalexPipeline(llm, config)
-                res = asyncio.run(
-                    media_pipeline.run(
+
+            async def _execute() -> Any:
+                try:
+                    cache_enabled = not config.public_demo_mode
+                    if mode == "text":
+                        pipeline = PrompalexPipeline(llm, config)
+                        return await pipeline.run(
+                            raw_input,
+                            on_trace=_on_trace,
+                            use_analyzer_cache=cache_enabled,
+                            save_run_cache=cache_enabled,
+                            save_checkpoints=cache_enabled,
+                            auto_resume=cache_enabled,
+                        )
+                    if mode == "code":
+                        code_pipeline = CodePrompalexPipeline(llm, config)
+                        return await code_pipeline.run(
+                            raw_input,
+                            use_docker=use_docker,
+                            on_trace=_on_trace,
+                            use_analyzer_cache=cache_enabled,
+                            save_run_cache=cache_enabled,
+                            save_checkpoints=cache_enabled,
+                            auto_resume=cache_enabled,
+                        )
+                    media_pipeline = MediaPrompalexPipeline(llm, config)
+                    return await media_pipeline.run(
                         raw_input,
                         mode=mode,
                         target_generator=target_generator,
                         verify_with_generation=verify_with_generation,
                         preview_shot1_keyframe=preview_shot1_keyframe,
                         on_trace=_on_trace,
+                        use_analyzer_cache=cache_enabled,
+                        save_run_cache=cache_enabled,
+                        save_checkpoints=cache_enabled,
+                        auto_resume=cache_enabled,
                     )
-                )
+                finally:
+                    await llm.aclose()
+
+            res = asyncio.run(_execute())
             event_queue.put(("result", res))
         except Exception as exc:  # noqa: BLE001 - surfaced cleanly without stack trace
             event_queue.put(("error", exc))
@@ -204,6 +226,30 @@ def _handle_load_cached(
     cache: DiskCache,
     target_generator: GeneratorProfileId = "generic",
 ) -> None:
+    if config.public_demo_mode:
+        try:
+            curated = cache.load_curated_demo_run(active_mode)
+        except (OSError, ValueError):
+            logger.exception("Could not load the curated %s example", active_mode)
+            st.error(
+                f"Could not load the curated {active_mode.title()} example. "
+                "The example data may be invalid or unavailable."
+            )
+            return
+        if curated is None:
+            st.warning(f"No curated {active_mode.title()} example is available.")
+            return
+        st.session_state["active_result"] = curated
+        st.session_state["loaded_from_cache"] = True
+        st.session_state["pending_prompt_input"] = (
+            curated.raw_prompt
+            if active_mode == "text"
+            else curated.raw_request
+            if active_mode == "code"
+            else curated.raw_idea
+        )
+        st.rerun()
+
     cleaned = raw_prompt.strip()
     cache_key = (
         compute_cache_key(
@@ -228,7 +274,12 @@ def _handle_load_cached(
             st.session_state["loaded_from_cache"] = True
             st.session_state["pending_prompt_input"] = available[0].raw_prompt
             st.rerun()
-        st.warning("No cached Text runs found in `cache/runs/`.")
+        curated = cache.load_curated_demo_run(active_mode)
+        if curated is not None:
+            st.session_state["active_result"] = curated
+            st.session_state["loaded_from_cache"] = True
+            st.rerun()
+        st.warning("No cached Text runs or curated examples found.")
     elif active_mode == "code":
         cached = cache.get_code_run(cache_key) if cache_key else None
         if cached is not None:
@@ -241,7 +292,12 @@ def _handle_load_cached(
             st.session_state["loaded_from_cache"] = True
             st.session_state["pending_prompt_input"] = available_code[0].raw_request
             st.rerun()
-        st.warning("No cached Code runs found in `cache/runs/`.")
+        curated = cache.load_curated_demo_run(active_mode)
+        if curated is not None:
+            st.session_state["active_result"] = curated
+            st.session_state["loaded_from_cache"] = True
+            st.rerun()
+        st.warning("No cached Code runs or curated examples found.")
     else:
         cached = cache.get_media_run(cache_key) if cache_key else None
         if cached is None and cleaned and target_generator != "generic":
@@ -272,7 +328,12 @@ def _handle_load_cached(
             st.session_state["loaded_from_cache"] = True
             st.session_state["pending_prompt_input"] = loaded_media.raw_idea
             st.rerun()
-        st.warning(f"No cached {active_mode.title()} runs found in `cache/runs/`.")
+        curated = cache.load_curated_demo_run(active_mode)
+        if curated is not None:
+            st.session_state["active_result"] = curated
+            st.session_state["loaded_from_cache"] = True
+            st.rerun()
+        st.warning(f"No cached {active_mode.title()} runs or curated examples found.")
 
 
 def _process_input_actions(
@@ -306,6 +367,11 @@ def _process_input_actions(
                     f"Missing required API key(s) in `.env`: {', '.join(missing)}. "
                     "Add them to `.env` (see `.env.example`) or click `Load saved example`."
                 )
+        elif detect_secret_pattern(actions.raw_prompt):
+            st.error(
+                "Prompt appears to contain a credential-like secret. Remove it before running; "
+                "Prompalex will not send or cache secret-looking prompts."
+            )
         elif not actions.raw_prompt.strip():
             st.warning("Please enter a prompt before optimizing.")
         elif len(actions.raw_prompt.strip()) > config.max_raw_prompt_chars:
@@ -353,6 +419,12 @@ def _process_input_actions(
                 )
             else:
                 st.error(f"Missing required API key(s) in `.env`: {', '.join(missing)}.")
+        elif not isinstance(getattr(actions.uploaded_bundle, "size", None), int):
+            st.error("Could not determine export bundle size; upload it again.")
+        elif actions.uploaded_bundle.size > MAX_IMPORT_UPLOAD_BYTES:  # type: ignore[attr-defined]
+            st.error(
+                f"Export bundle exceeds the {MAX_IMPORT_UPLOAD_BYTES // (1024 * 1024)} MB upload limit."
+            )
         elif not consume_public_demo_run(config, st.session_state):
             st.warning(
                 f"Public demo per-session limit reached ({config.public_demo_max_runs_per_session} live runs)."
@@ -361,8 +433,21 @@ def _process_input_actions(
             try:
                 raw_bytes = actions.uploaded_bundle.read().decode("utf-8")  # type: ignore[attr-defined]
                 bundle = load_export_bundle(raw_bytes)
+                if detect_secret_pattern(bundle.raw_prompt):
+                    st.error(
+                        "Export bundle prompt appears to contain a credential-like secret. "
+                        "Remove it before rerunning."
+                    )
+                    return
                 llm = MultiProviderLLMClient(config)
-                rerun_out = asyncio.run(rerun_export_bundle(bundle, llm, config))
+
+                async def _rerun_and_close() -> Any:
+                    try:
+                        return await rerun_export_bundle(bundle, llm, config)
+                    finally:
+                        await llm.aclose()
+
+                rerun_out = asyncio.run(_rerun_and_close())
                 report = rerun_out["holdout_report"]
                 st.info(
                     f"Bundle rerun complete — Train: {rerun_out['baseline_train_score']:.1f} to "

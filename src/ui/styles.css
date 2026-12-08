@@ -1936,3 +1936,46 @@ body:has(#prompalex-light-marker) [data-baseweb="popover"] [role="option"][aria-
     font-size: 1.35rem;
   }
 }
+
+.pp-prompt-orig-wrap {
+  margin-top: var(--sp-2);
+  margin-bottom: var(--sp-3);
+}
+
+.pp-prompt-subhead {
+  font-size: var(--text-meta);
+  font-weight: 600;
+  color: var(--fg-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: var(--sp-1);
+}
+
+.pp-prompt-orig {
+  background-color: var(--surface);
+  color: var(--fg);
+  margin-bottom: 0;
+}
+
+.pp-status-pill {
+  display: inline-block;
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 8px;
+  border-radius: 999px;
+  line-height: 1.4;
+}
+
+.pp-pill-pass {
+  color: var(--sem-pass);
+  background-color: var(--sem-pass-bg);
+  border: 1px solid var(--sem-pass);
+}
+
+.pp-pill-fail {
+  color: var(--sem-fail);
+  background-color: var(--sem-fail-bg);
+  border: 1px solid var(--sem-fail);
+}

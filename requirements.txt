@@ -1,5 +1,6 @@
 pydantic==2.14.4
 google-genai==3.7.0
 groq==1.7.0
+httpx==0.28.1
 streamlit==1.68.0
 python-dotenv==1.2.4

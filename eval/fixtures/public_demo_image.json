@@ -1,0 +1,35 @@
+{
+  "run_id": "curated-public-demo-image",
+  "mode": "image",
+  "cache_key": "curated-public-demo-image",
+  "raw_idea": "A small orange cat floating among stars in a storybook illustration.",
+  "best_prompt": "A small orange cat floating among softly glowing stars, centered in a whimsical storybook illustration with warm golden light, gentle indigo space, expressive brushwork, and a balanced square composition.",
+  "target_generator": "generic",
+  "assumptions": [
+    {"key": "lighting", "value": "warm golden light", "source": "added"}
+  ],
+  "structured_prompt": {
+    "main_prompt": "A small orange cat floating among softly glowing stars, centered in a whimsical storybook illustration with warm golden light, gentle indigo space, expressive brushwork, and a balanced square composition.",
+    "negative_prompt": "text, watermark, distorted anatomy",
+    "settings": {"aspect_ratio": "1:1", "generator_profile": "generic"}
+  },
+  "variants": [],
+  "selected_variant": "balanced",
+  "baseline_score": 0.0,
+  "best_score": 0.0,
+  "score_gain": 0.0,
+  "analysis": {
+    "subject": "A small orange cat",
+    "action": "floating",
+    "setting": "among stars in space",
+    "style": "whimsical storybook illustration",
+    "lighting": "warm golden light",
+    "camera_shot": "centered medium shot",
+    "mood": "gentle and curious",
+    "aspect_ratio": "1:1",
+    "mode": "image"
+  },
+  "iterations": [],
+  "tier1_label": "Curated prompt example. No image was generated or verified.",
+  "stop_reason": "curated_example"
+}

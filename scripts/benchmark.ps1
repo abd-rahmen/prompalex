@@ -7,8 +7,5 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 .venv\Scripts\python.exe -m eval.benchmark --mode all
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-.venv\Scripts\python.exe -m eval.benchmark_code --dataset both
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
 .venv\Scripts\python.exe -m eval.sync_readme
 exit $LASTEXITCODE

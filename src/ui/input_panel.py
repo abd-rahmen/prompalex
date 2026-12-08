@@ -7,6 +7,7 @@ from html import escape
 
 import streamlit as st
 
+from src.code_sandbox import docker_available
 from src.config import AppConfig, load_config
 from src.history import HistoryRunRecord, HistoryStore, detect_secret_pattern
 from src.presets import PromptEntry, load_ui_presets
@@ -66,6 +67,7 @@ def render_input_panel(
     """Render mode selector bar, two-column input (62% prompt, 38% controls), and empty state."""
     current_mode = active_mode or _resolve_active_mode()
     current_presets = presets if presets is not None else load_ui_presets(mode=current_mode)
+    code_docker_available = docker_available() if current_mode == "code" else False
 
     if st.session_state.get("last_mode") != current_mode:
         st.session_state["last_mode"] = current_mode
@@ -147,8 +149,8 @@ def render_input_panel(
         secret_hit = detect_secret_pattern(raw_prompt)
         if secret_hit:
             st.warning(
-                f"Warning before saving: prompt appears to contain a secret ({secret_hit}). "
-                "Avoid pasting credentials; Prompalex refuses to save runs matching key patterns to History."
+                f"Prompt appears to contain a secret ({secret_hit}). Remove it before running; "
+                "secret-like prompts are not sent to providers or saved."
             )
 
     with right_col:
@@ -192,10 +194,10 @@ def render_input_panel(
         if current_mode == "video":
             st.info("Video output is not generated or verified.")
         elif current_mode == "code":
-            st.caption(
-                "Sandbox notice: default subprocess runner is best-effort protection and NOT a security boundary. "
-                "Enable Docker (--docker) for untrusted code."
-            )
+            if code_docker_available:
+                st.caption("Code Mode uses an isolated Docker container for untrusted code.")
+            else:
+                st.error("Code Mode is disabled because Docker is unavailable.")
 
         btn_col1, btn_col2 = st.columns([1, 1], gap="small")
         with btn_col1:
@@ -203,6 +205,7 @@ def render_input_panel(
                 "Optimize & Verify",
                 type="primary",
                 use_container_width=True,
+                disabled=current_mode == "code" and not code_docker_available,
             )
         with btn_col2:
             load_clicked = st.button(
@@ -213,7 +216,7 @@ def render_input_panel(
 
         verify_with_generation = False
         preview_shot1_keyframe = False
-        use_docker = False
+        use_docker = current_mode == "code" and code_docker_available
         uploaded_bundle = None
         rerun_bundle_clicked = False
 
@@ -245,12 +248,6 @@ def render_input_panel(
                     "Preview Shot 1 keyframe (1 still image)",
                     value=False,
                     key="video_keyframe_toggle",
-                )
-            elif current_mode == "code":
-                use_docker = st.toggle(
-                    "Use Docker sandbox (--docker)",
-                    value=False,
-                    key="code_docker_toggle",
                 )
             elif current_mode == "text":
                 uploaded_bundle = st.file_uploader(
