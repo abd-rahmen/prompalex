@@ -9,49 +9,63 @@
 # Prompalex
 
 [![CI](https://github.com/abd-rahmen/prompalex/actions/workflows/ci.yml/badge.svg)](https://github.com/abd-rahmen/prompalex/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Prompalex is a test-driven prompt optimization agent that builds test suites, measures prompt failures, rewrites prompts iteratively under a train-only ratchet, and verifies changes on hidden holdout cases.
+Prompalex improves LLM prompts by testing them. Give it a prompt and it builds a test suite, runs the prompt on a target model and scores the failures. It rewrites the prompt using only the training failures, keeps a rewrite only if the training score goes up, and checks the final version once on holdout cases that the rewriting step never saw.
 
-## The Problem
+It works on text prompts, image and video prompts, and Python code prompts. Every result exports to a `.txt` file and a portable `.json` bundle.
 
-Hand-written prompts often fail unpredictably on small, fast models across strict JSON schemas, edge inputs, and code corner cases.
-Manual prompt tweaks frequently improve one example while silently regressing another.
-Without a train/holdout split and deterministic checks, teams confuse overfitting on examples with genuine prompt generalization.
+## Why
 
-## 20-Second Pitch
+Hand-written prompts often fail unpredictably on small, fast models: strict JSON schemas, odd inputs, code corner cases. A manual tweak tends to fix the example you are looking at and silently break another one. Without a train/holdout split and deterministic checks, it is hard to tell a prompt that generalizes from one that memorized your examples.
 
-Prompalex turns prompt refinement into an inspectable verify-and-ratchet loop across **Text**, **Media**, and **Code (Python only)**: every rewrite targets observed training failures, non-improving edits are discarded, holdouts stay isolated until final scoring, and every result exports cleanly to `.txt` and portable `.json` bundles.
+## Quick start
 
-## Demo
+You can run the whole test suite and the demo without any API key.
 
-Run `streamlit run app.py` and click **Load saved example** to inspect curated read-only examples with network disabled (see [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) for screenshot specs):
-
-- [docs/assets/share/result.png](docs/assets/share/result.png) — `1080x1350` historical capture from before the critical safety scoring remediation; it is not evidence of current scoring behavior
-- [docs/assets/logo/social-preview.png](docs/assets/logo/social-preview.png) — `1280x640` social preview combining the logo and cached result card
-- [docs/assets/ui/](docs/assets/ui/) — Light/Dark/RTL responsive UI captures across viewports
-
-## Quick Start (Windows PowerShell)
+Windows PowerShell:
 
 ```powershell
-# 1. Create venv and install pinned dependencies
+# 1. Create a venv and install pinned dependencies
 uv venv .venv
 .\.venv\Scripts\Activate.ps1
 uv pip install -r requirements-dev.txt
 
-# 2. Run offline lint & tests (mock LLM client, no API keys needed)
+# 2. Lint and test offline (mock LLM client, no API keys needed)
 ruff check .
 ruff format --check .
 pytest -v
 
-# 3. Configure API keys for live runs, smoke-test models, and launch the UI
-Copy-Item .env.example .env   # add GROQ_API_KEY and GEMINI_API_KEY
-python -m eval.smoke_test
+# 3. Launch the UI
 streamlit run app.py
 ```
 
-Helper scripts (`scripts/setup.ps1`, `scripts/test.ps1`, `scripts/run.ps1`, `scripts/benchmark.ps1`) and a [Makefile](Makefile) wrap these commands (`python -m eval.benchmark`, `python -m eval.benchmark_code`).
+Linux and macOS:
 
-## How It Works
+```bash
+uv venv .venv
+source .venv/bin/activate
+uv pip install -r requirements-dev.txt
+
+ruff check .
+ruff format --check .
+pytest -v
+
+streamlit run app.py
+```
+
+In the UI, click **Load saved example** to open a curated, read-only result. It works with networking disabled, and [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) lists the screenshot specs. UI captures in light, dark and RTL layouts are in [docs/assets/ui/](docs/assets/ui/).
+
+For live runs, copy the example environment file, add your keys, and smoke-test the models first:
+
+```powershell
+Copy-Item .env.example .env   # add GROQ_API_KEY and GEMINI_API_KEY
+python -m eval.smoke_test
+```
+
+The scripts in `scripts/` (`setup.ps1`, `test.ps1`, `run.ps1`, `benchmark.ps1`) and the [Makefile](Makefile) wrap these commands. The benchmarks run with `python -m eval.benchmark` and `python -m eval.benchmark_code`.
+
+## How it works
 
 ```mermaid
 flowchart LR
@@ -63,17 +77,33 @@ flowchart LR
     Judge -->|"Stop: target / plateau / breaker"| Hold["Single Hidden Holdout Evaluation"]
 ```
 
+The Analyzer turns your prompt into constraints, a five-item rubric and a train/holdout split. The Executor runs the target model on the train cases, and the judge combines Python checks with a Gemini rubric score. Only train failures go to the Architect, which rewrites the prompt. A rewrite that does not strictly beat the best train score is discarded. The loop stops at the target score, on a plateau, or when the time breaker fires, and then the holdout runs once.
+
 ## Modes
 
-- **Text**: Generates 5 binary rubric items, deterministic checks (`require_json`, `required_keys`, `max_words`, `forbidden_substrings`), and 3 train / 3 holdout cases (1 normal + 2 adversarial); early-skips empty/truncated responses.
-- **Media (`Image` / `Video`)**: Tier 1 extracts scene/style/lighting/camera specs (plus 3–5 video shots) and scores prompt quality (`"Prompt quality verified. Output quality NOT verified."`). Image mode offers optional Tier 2 generation + Vision Judge (cap `4` images; `2` runs each); Video mode never generates video (`"Video output is not generated or verified."`).
-- **Code (`Python only`)**: Generates 6 train + 6 holdout data-only cases validated by an independent Reference Solver (`"tests not reliable for this task"` if `< 4` train or `< 4` holdout survive), runs `3` times at `temp=0.2` in Docker with network disabled, read-only work files, resource limits, bounded output, and timeout cleanup. Code Mode is disabled if Docker is unavailable.
+Text mode generates five binary rubric items, deterministic checks (`require_json`, `required_keys`, `max_words`, `forbidden_substrings`) and 3 train and 3 holdout cases (1 normal + 2 adversarial). It skips empty and truncated responses early.
 
-## Benchmark Results
+Media mode covers images and video. Tier 1 extracts scene, style, lighting and camera specs (plus 3 to 5 shots for video) and scores the quality of the prompt itself. It reports `Prompt quality verified. Output quality NOT verified.` Image mode has an optional Tier 2 that generates images and scores them with a vision judge (capped at 4 images, 2 runs each). Video mode never generates video and says so: `Video output is not generated or verified.`
 
-> **Historical results:** The checked-in benchmark tables and screenshots predate the critical safety scoring/cache-version changes. They have not been regenerated under the corrected metric and should not be used as current post-remediation results.
+Code mode supports Python only. It generates 6 train and 6 holdout data-only cases and validates them with an independent Reference Solver. If fewer than 4 train or fewer than 4 holdout cases survive, it reports `tests not reliable for this task`. Candidates run 3 times at `temp=0.2` inside Docker with the network disabled, read-only work files, resource limits, bounded output and timeout cleanup. If Docker is unavailable, Code mode is disabled.
 
-Generated by [eval/sync_readme.py](eval/sync_readme.py) from `results/benchmark*.md` under the criteria fixed in [docs/PREREGISTRATION.md](docs/PREREGISTRATION.md):
+## Results
+
+Benchmarks use criteria fixed in [docs/PREREGISTRATION.md](docs/PREREGISTRATION.md) before any run.
+
+- Text mode, 20 prompts and 3 runs: mean holdout score from 71.38 to 90.89 (+19.51). The Arabic and Tunisian Arabic subset went from 78.67 to 95.41 (+16.74).
+- Code, hard set (8 tasks, 3 runs): holdout pass rate from 90.8% to 96.7%.
+- Code, standard set: already at 100% before optimization, so there was nothing to gain.
+- Media Tier 1 measures prompt quality, not image quality, and uses 5 images and 3 videos, so read its jump (44.50 to 98.00) as a smoke test.
+
+These figures predate the critical safety scoring and cache-version changes, and they have not been regenerated under the corrected metric. Treat them as historical until the benchmarks are rerun.
+
+A post-hoc audit ([results/benchmark_text_posthoc.md](results/benchmark_text_posthoc.md)) attributes the text gain to task-specific compliance: making implicit schema and formatting expectations explicit, handling adversarial inputs, and keeping answers short enough to avoid truncation. The details are in [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
+
+<details>
+<summary>Full benchmark tables</summary>
+
+Generated by [eval/sync_readme.py](eval/sync_readme.py) from `results/benchmark*.md`.
 
 <!-- BENCHMARK_SUMMARY_START -->
 | Mode / Benchmark Set | Primary Metric | Baseline | Optimized | Delta | Tokens | Time | Source |
@@ -99,45 +129,56 @@ Generated by [eval/sync_readme.py](eval/sync_readme.py) from `results/benchmark*
 | `lru_cache`, `longest_palindrome`, `topo_sort_cycle`, `wrap_text_greedy`, `compare_versions`, `matrix_spiral` | Code Hard (ceiling) | 100.0% (100–100%) | 100.0% (100–100%) | +0.0% (+0.0%..+0.0%) | Excluded ceiling (`>=70%` base train) |
 <!-- BENCHMARK_SUMMARY_END -->
 
-See [results/benchmark_text.md](results/benchmark_text.md) (including Arabic & Tunisian Arabic subset `78.67 -> 95.41`, `+16.74`), [results/benchmark.md](results/benchmark.md), [results/benchmark_code.md](results/benchmark_code.md), and [results/benchmark_code_hard.md](results/benchmark_code_hard.md) for all per-prompt/per-task rows, model IDs, temperatures, dates, and reproduction commands, and [docs/PRESET_SELECTION.md](docs/PRESET_SELECTION.md) for UI preset qualification records.
+Per-prompt and per-task rows, model IDs, temperatures, dates and reproduction commands are in [results/benchmark_text.md](results/benchmark_text.md), [results/benchmark.md](results/benchmark.md), [results/benchmark_code.md](results/benchmark_code.md) and [results/benchmark_code_hard.md](results/benchmark_code_hard.md). UI preset qualification records are in [docs/PRESET_SELECTION.md](docs/PRESET_SELECTION.md).
 
-## Design Decisions & Why
+</details>
 
-- **Pre-registration before running**: Task lists, calibration cutoffs (`< 70%` baseline train), preset rules, and model pairs were locked in [docs/PREREGISTRATION.md](docs/PREREGISTRATION.md) before running benchmarks so thresholds cannot be tuned after seeing scores.
-- **Writer is not the judge**: Executor (`qwen/qwen3.8-27b`) and Architect (`openai/gpt-oss-120b`) sit on Groq while Analyzer and Judge (`gemini-3.5-flash-lite`) sit on Gemini; if fallback causes Architect == Judge, `independence_degraded` triggers a UI warning.
-- **Holdout isolation**: `build_train_failure_report()` reads train splits only; holdout runs once post-loop and flags overfitting when `train_gain >= 10` and `holdout_gain < 0.5 * train_gain`.
-- **Monotonic ratchet**: Candidate prompts that do not strictly beat `best_train_score` are discarded; iteration restarts from `best_prompt`.
-- **Deterministic checks**: Hard syntax/JSON/key/AST checks carry explicit weight (`40%` Text/Media Tier 1, `20%` Code AST) before calling external judges or running sandboxed code. See [docs/DECISIONS.md](docs/DECISIONS.md).
+## Design decisions
 
-## FAQ for Reviewers
+- Task lists, calibration cutoffs (`< 70%` baseline train), preset rules and model pairs were locked in [docs/PREREGISTRATION.md](docs/PREREGISTRATION.md) before any benchmark ran, so thresholds could not be tuned after seeing scores.
+- The writer is never the judge. The Executor (`qwen/qwen3.8-27b`) and the Architect (`openai/gpt-oss-120b`) run on Groq, and the Analyzer and Judge (`gemini-3.5-flash-lite`) run on Gemini. If a fallback makes the Architect and the Judge the same model, `independence_degraded` raises a UI warning.
+- `build_train_failure_report()` reads train splits only. The holdout runs once after the loop and flags overfitting when `train_gain >= 10` and `holdout_gain < 0.5 * train_gain`.
+- A candidate prompt that does not strictly beat `best_train_score` is discarded, and the next iteration restarts from `best_prompt`.
+- Hard syntax, JSON, key and AST checks carry explicit weight (40% for Text and Media Tier 1, 20% for Code AST) before any external judge or sandboxed run.
 
-- **Can Prompalex run offline for review?** Yes—`pytest -v` uses `MockLLMClient` cleanly, and clicking **Load saved example** in Streamlit works with networking disabled.
-- **How are UI latency and benchmark budgets separated?** Interactive UI runs enforce a `22s` circuit breaker (`circuit_breaker_seconds`), while Text and Code benchmarks pass `code_benchmark_circuit_breaker_seconds = 900.0` so Groq cooldowns do not abort multi-iteration runs early.
-- **Is Code Mode safe for untrusted code?** It requires Docker isolation and does not fall back to host subprocess execution. Docker reduces risk but is not a complete security boundary; see [SECURITY.md](SECURITY.md).
-
-## Related Work
-
-- **APE** (Zhou et al., 2022) — automatic instruction proposal and black-box scoring over candidate prompts.
-- **DSPy** (Khattab et al., 2023) — programmatic prompt and demonstration optimization against evaluation metrics.
-- **OPRO** (Yang et al., 2023) — iterative optimization over scored prompt trajectories.
-- **Promptist** (Hao et al., 2023) — adapting user media ideas into stronger text-to-image prompts.
-- **HumanEval** (Chen et al., 2021) — functional code correctness evaluation via unit tests and multi-run `pass@k`.
+The full reasoning is in [docs/DECISIONS.md](docs/DECISIONS.md).
 
 ## Limitations
 
-- **Small sample sizes**: User runs evaluate 3–6 cases per split; pre-registered benchmark sets contain 20 Text prompts and 8 Code tasks per set (`2` calibrated hard tasks in the hard set), and Tier 2 image verification caps at 4 generated images.
-- **LLM-judge bias**: Automated text, prompt, and vision rubric scores reflect model judgment biases and stylistic preferences rather than deterministic ground truth.
-- **Results vary by model and by run**: Outputs and pass rates shift across model checkpoints, API rate limits, and stochastic sampling (`temperature > 0` in Code Mode; non-deterministic image generation).
-- **Single-Analyzer holdout**: On user prompts, both train and holdout cases come from the same Analyzer call, measuring prompt overfitting rather than independent external distribution shift.
-- **Rubric fairness**: Because the Analyzer converts each raw prompt into deterministic constraints and 5 rubric criteria (`C1`–`C5`), baseline scores can reflect unstated conventions alongside genuine misses. In a 6-prompt spot check of run 1 (`support_json_extract`, `ar_invoice_json`, `intent_route_classify`, `summary_paper_40w`, `rewrite_formal_email`, `py_email_validator`; `30` criteria total, `26` failed at least once by baseline across train and holdout), `4` failed criteria imposed requirements never stated in the raw prompt (`ar_invoice_json` `C2`–`C4` invented English keys from an Arabic prompt and directly caused all `6` baseline case failures; `intent_route_classify` `C3` invented a `0`–`1` bound for `confidence`), and `2` more enforced unstated formatting strictness (`support_json_extract` `C1` exact `snake_case` keys plus deterministic rejection of Markdown ` ```json ` fences on `4` cases, and `intent_route_classify` `C5` forbidding extra text). The other `3` prompts tested stated requirements, with `summary_paper_40w` (`holdout_1`, `C3`) also showing 1 self-contradictory judge false negative.
-- **How to read the gains**: Post-hoc audits (see [results/benchmark_text_posthoc.md](results/benchmark_text_posthoc.md)) show why the `+19.51` mean Text holdout gain (`71.38 -> 90.89`) reflects task-specific compliance rather than general prose improvement. At `executor_max_tokens=240`, `10` stored baseline cases (`9/180` 3-run train cases across `ar_support_reply`, `py_email_validator`, and `summary_paper_40w`, plus `1/60` Run-1 holdout case on `postgres_sql_gen`) vs `1` optimized case (`1/60` Run-1 holdout on `postgres_sql_gen`) truncated (`finish_reason=length`) and scored `0`. In a partial `max_tokens=600` sensitivity rerun (`6/20` complete 3-run prompts plus `2/3` runs of `postgres_sql_gen` before `gemini-3.5-flash-lite` hit its `500` RPD limit, `0` truncations observed across all `20` completed runs), `99.0%` of the gain (`+22.45` vs `+22.67`) remained on the `6` complete prompts while `postgres_sql_gen` (`2/3` runs: `31.33 -> 52.00` vs `36.44 -> 58.67` at `240`) no longer truncated. Meanwhile, `4` of `2,395` stored benchmark judge verdicts (`0.17%`, all baseline; `0` reverse) contradicted their own reason text, `49/100` rubric criteria (`36` core `word count`, `bullets`, `forbidden strings`, `valid JSON`, `key names` + `13` strict schema/enum/type/bound rules) check countable properties versus `51/100` judgment-based, and in the 6-prompt spot check `4/26` failed baseline criteria imposed unstated rules plus `2/26` unstated formatting strictness. Accordingly, measured gains come from making implicit schema and formatting expectations explicit, handling adversarial inputs, and keeping outputs concise under token limits rather than writing better in general.
-- **Python only**: Code Mode validates and runs single-file Python functions only; multi-file repositories and other languages are not supported.
-- **Sandbox is not a complete security boundary**: Code Mode requires Docker (`--network none`, read-only work files, resource limits) for execution ([SECURITY.md](SECURITY.md)).
+- Samples are small. User runs use 3 to 6 cases per split. The benchmark sets have 20 text prompts and 8 code tasks (2 calibrated hard tasks in the hard set), and Tier 2 image verification caps at 4 images.
+- Rubric scores come partly from LLM judges, so they carry model biases and stylistic preferences.
+- Results shift with the model checkpoint, API rate limits and sampling (`temperature > 0` in Code mode, non-deterministic image generation).
+- On user prompts, train and holdout cases come from the same Analyzer call. The holdout therefore measures overfitting to the examples, not behavior on an independent distribution.
+- The Analyzer sometimes adds rules the original prompt never stated. In a 6-prompt spot check, 4 of 26 failed baseline criteria imposed unstated rules and 2 more imposed unstated formatting strictness.
+- Code mode runs single-file Python functions only.
+- Docker reduces the risk of running untrusted code but is not a complete security boundary. See [SECURITY.md](SECURITY.md).
 
+The numbers behind each point are in [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
 
-## Responsible Use
+## FAQ
 
-Do not execute untrusted user-submitted code outside Docker/VM isolation, never place API keys inside prompts or test fixtures, and validate optimized prompts on domain-specific holdouts before relying on them in downstream systems. See [SECURITY.md](SECURITY.md).
+Can Prompalex run offline for review? Yes. `pytest -v` uses `MockLLMClient`, and **Load saved example** in Streamlit works with networking disabled.
+
+How are UI latency and benchmark budgets separated? Interactive UI runs enforce a 22 s circuit breaker (`circuit_breaker_seconds`). Text and Code benchmarks pass `code_benchmark_circuit_breaker_seconds = 900.0` so Groq cooldowns do not abort multi-iteration runs early.
+
+Is Code mode safe for untrusted code? It requires Docker isolation and never falls back to a host subprocess. Docker is not a complete security boundary, so read [SECURITY.md](SECURITY.md) before running code you do not trust.
+
+## Related work
+
+- APE (Zhou et al., 2022) proposes instructions automatically and scores candidate prompts as a black box.
+- DSPy (Khattab et al., 2023) optimizes prompts and demonstrations against evaluation metrics.
+- OPRO (Yang et al., 2023) optimizes iteratively over scored prompt trajectories.
+- Promptist (Hao et al., 2023) adapts user media ideas into stronger text-to-image prompts.
+- HumanEval (Chen et al., 2021) evaluates functional code correctness with unit tests and multi-run `pass@k`.
+- Zheng et al. (2023), "Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena", documents judge biases such as self-enhancement, which is why the writer and the judge are kept apart here.
+
+## Responsible use
+
+Do not execute untrusted user-submitted code outside Docker or a VM, never put API keys inside prompts or test fixtures, and validate optimized prompts on domain-specific holdouts before relying on them downstream. See [SECURITY.md](SECURITY.md).
+
+## Contributing
+
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first.
 
 ## License
 
