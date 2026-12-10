@@ -1,5 +1,6 @@
 """Failure mode tests: invalid key, no network, 429, empty, very long, Arabic, injection."""
 
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -362,3 +363,38 @@ def test_app_surfaces_missing_keys_empty_input_and_pipeline_errors_cleanly(tmp_p
     next(b for b in at3.button if b.label == "Optimize & Verify").click().run(timeout=15)
     assert not at3.exception
     assert any("Simulated 503 upstream failure" in e.value for e in at3.error)
+
+
+def test_app_history_save_failure_keeps_successful_run_visible(tmp_path, monkeypatch):
+    """A completed run still renders with a warning when the History save fails."""
+    from src.history import SQLiteHistoryStore
+
+    app_path = Path(__file__).resolve().parent.parent / "app.py"
+    monkeypatch.setenv("PROMPALEX_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("PROMPALEX_HISTORY_DIR", str(tmp_path / "history"))
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini")
+
+    result = asyncio.run(
+        PrompalexPipeline(MockLLMClient(), make_test_config(tmp_path)).run(
+            "Extract key facts from customer review as JSON."
+        )
+    )
+
+    async def _fake_run(*args, **kwargs):
+        return result
+
+    def _fail_save(self, *_args, **_kwargs):
+        raise OSError("simulated disk failure")
+
+    monkeypatch.setattr(PrompalexPipeline, "run", _fake_run)
+    monkeypatch.setattr(SQLiteHistoryStore, "save_result", _fail_save)
+
+    at = AppTest.from_file(str(app_path)).run(timeout=15)
+    assert not at.exception
+    at.text_area[0].set_value("Extract key facts from customer review as JSON.")
+    next(b for b in at.button if b.label == "Optimize & Verify").click().run(timeout=15)
+    assert not at.exception
+    assert not any("simulated disk failure" in e.value for e in at.error)
+    assert any("saving to History failed" in w.value for w in at.warning)
+    assert any("Final Optimized Prompt" in s.value for s in at.subheader)

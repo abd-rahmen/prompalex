@@ -56,6 +56,7 @@ __all__ = [
     "consume_public_demo_run",
     "main",
     "public_demo_runs_remaining",
+    "refund_public_demo_run",
     "resolve_runtime_config",
 ]
 
@@ -89,6 +90,17 @@ def consume_public_demo_run(config: AppConfig, session_state: MutableMapping[str
     if remaining <= 0:
         return False
     session_state["public_demo_runs_used"] = used + 1
+    return True
+
+
+def refund_public_demo_run(config: AppConfig, session_state: MutableMapping[str, Any]) -> bool:
+    """Return one reserved live run slot when a run fails before completing."""
+    if not config.public_demo_mode:
+        return False
+    used, _remaining = public_demo_runs_remaining(config, session_state)
+    if used <= 0:
+        return False
+    session_state["public_demo_runs_used"] = used - 1
     return True
 
 
@@ -345,13 +357,17 @@ def _process_input_actions(
     lang: UILang,
 ) -> None:
     if actions.load_clicked:
-        _handle_load_cached(
-            active_mode=actions.active_mode,
-            raw_prompt=actions.raw_prompt,
-            config=config,
-            cache=cache,
-            target_generator=actions.target_generator,
-        )
+        try:
+            _handle_load_cached(
+                active_mode=actions.active_mode,
+                raw_prompt=actions.raw_prompt,
+                config=config,
+                cache=cache,
+                target_generator=actions.target_generator,
+            )
+        except Exception as exc:  # noqa: BLE001 - corrupt cache/fixture data must not traceback
+            logger.exception("Failed to load a cached run")
+            st.error(format_friendly_error(exc, lang))
 
     if actions.run_clicked:
         missing = config.missing_keys()
@@ -405,8 +421,17 @@ def _process_input_actions(
                     st.session_state.pop("history_save_warning", None)
                 except SecretDetectedInPromptError as sec_err:
                     st.session_state["history_save_warning"] = str(sec_err)
+                except Exception:  # noqa: BLE001 - run succeeded; report save failure as a warning
+                    logger.exception("Run completed but saving to History failed")
+                    st.session_state["history_save_warning"] = (
+                        "Run completed, but saving to History failed. "
+                        "The result below is still available."
+                        if lang == "en"
+                        else "اكتملت الجلسة، لكن حفظها في السجل فشلت. ما زالت النتيجة أدناه متاحة."
+                    )
                 st.rerun()
             except Exception as exc:  # noqa: BLE001 - friendly message without stack trace
+                refund_public_demo_run(config, st.session_state)
                 st.error(format_friendly_error(exc, lang))
 
     if actions.rerun_bundle_clicked and actions.uploaded_bundle is not None:
@@ -434,6 +459,7 @@ def _process_input_actions(
                 raw_bytes = actions.uploaded_bundle.read().decode("utf-8")  # type: ignore[attr-defined]
                 bundle = load_export_bundle(raw_bytes)
                 if detect_secret_pattern(bundle.raw_prompt):
+                    refund_public_demo_run(config, st.session_state)
                     st.error(
                         "Export bundle prompt appears to contain a credential-like secret. "
                         "Remove it before rerunning."
@@ -455,6 +481,7 @@ def _process_input_actions(
                     f"Holdout: {report.baseline_holdout_score:.1f} to {report.best_holdout_score:.1f}"
                 )
             except Exception as exc:  # noqa: BLE001
+                refund_public_demo_run(config, st.session_state)
                 st.error(format_friendly_error(exc, lang))
 
 

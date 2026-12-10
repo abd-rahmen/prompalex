@@ -289,7 +289,7 @@ def render_input_panel(
         st.html(steps_html)
 
         if history_store is not None:
-            latest_runs = history_store.list_runs(include_cached_demo=True)[:1]
+            latest_runs = history_store.list_runs(include_cached_demo=True, limit=1)
             if latest_runs:
                 latest = latest_runs[0]
                 meta_txt = _latest_preview_meta(latest, lang)
