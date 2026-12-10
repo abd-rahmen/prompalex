@@ -417,6 +417,19 @@ async def test_public_demo_session_keys_and_run_cap(tmp_path, monkeypatch):
     used, remaining = app.public_demo_runs_remaining(cfg_base, state)
     assert (used, remaining) == (2, 0)
 
+    # A failed run refunds its reserved slot, and the counter never goes below zero
+    assert app.refund_public_demo_run(cfg_base, state) is True
+    used, remaining = app.public_demo_runs_remaining(cfg_base, state)
+    assert (used, remaining) == (1, 1)
+    assert app.refund_public_demo_run(cfg_base, state) is True
+    assert app.refund_public_demo_run(cfg_base, state) is False
+    used, remaining = app.public_demo_runs_remaining(cfg_base, state)
+    assert (used, remaining) == (0, 2)
+
+    # Non-demo configs never reserve or refund slots
+    assert app.consume_public_demo_run(make_test_config(tmp_path), state) is True
+    assert app.refund_public_demo_run(make_test_config(tmp_path), state) is False
+
     # Streamlit AppTest: host keys in env are ignored in public demo mode; cached example works offline
     cfg_cache = make_test_config(tmp_path)
     presets = __import__("src.presets", fromlist=["load_ui_presets"]).load_ui_presets()

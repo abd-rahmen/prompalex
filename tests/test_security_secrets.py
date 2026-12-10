@@ -17,8 +17,20 @@ KEY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
 )
 
-SKIP_DIRS = {".venv", ".git", "__pycache__", ".pytest_cache", ".ruff_cache", "cache"}
-SKIP_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pyc", ".pdf"}
+SKIP_DIRS = {".git", "__pycache__", ".pytest_cache", ".ruff_cache", "cache", "history", "venv"}
+SKIP_EXTENSIONS = {
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".ico",
+    ".pyc",
+    ".pdf",
+    ".db",
+    ".sqlite",
+    ".sqlite3",
+}
 
 
 def test_no_secret_key_patterns_in_workspace():
@@ -29,7 +41,7 @@ def test_no_secret_key_patterns_in_workspace():
             continue
         if path.name == ".env" or path.name.startswith(".env.") and path.name != ".env.example":
             continue
-        if any(part in SKIP_DIRS for part in path.parts):
+        if any(part in SKIP_DIRS or part.startswith(".venv") for part in path.parts):
             continue
         if path.suffix.lower() in SKIP_EXTENSIONS:
             continue

@@ -63,7 +63,7 @@ Copy-Item .env.example .env   # add GROQ_API_KEY and GEMINI_API_KEY
 python -m eval.smoke_test
 ```
 
-The scripts in `scripts/` (`setup.ps1`, `test.ps1`, `run.ps1`, `benchmark.ps1`) and the [Makefile](Makefile) wrap these commands. The benchmarks run with `python -m eval.benchmark` and `python -m eval.benchmark_code`.
+The scripts in `scripts/` (`setup.ps1`, `test.ps1`, `run.ps1`, `benchmark.ps1`) and the [Makefile](Makefile) wrap these commands. The benchmarks run with `python -m eval.benchmark` and `python -m eval.benchmark_code`; Code Mode benchmarks require a running Docker daemon.
 
 ## How it works
 

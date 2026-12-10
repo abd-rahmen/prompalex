@@ -38,7 +38,7 @@ def _cost_proxy(tokens: int) -> float:
     return round(tokens * COST_PROXY_PER_1M_TOKENS_USD / 1_000_000.0, 5)
 
 
-def _task_fingerprint(task: dict, config: AppConfig, use_docker: bool) -> str:
+def _task_fingerprint(task: dict, config: AppConfig) -> str:
     payload = {
         "schema_version": 2,
         "models": config.model_signature(),
@@ -46,7 +46,7 @@ def _task_fingerprint(task: dict, config: AppConfig, use_docker: bool) -> str:
         "temp": config.code_executor_temperature,
         "runs": config.code_runs_per_prompt,
         "breaker": config.code_benchmark_circuit_breaker_seconds,
-        "docker": use_docker,
+        "docker": True,
         "task": task,
     }
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
@@ -81,7 +81,6 @@ def _build_single_report(
     title: str,
     rows: list[dict[str, object]],
     config: AppConfig,
-    used_docker: bool,
     apply_calibration: bool = False,
 ) -> str:
     n = len(rows)
@@ -120,7 +119,7 @@ def _build_single_report(
         f"_Generated on {run_date} from real runs "
         f"(3 runs/prompt at temp={config.code_executor_temperature}; "
         f"max_tokens={config.code_executor_max_tokens}; "
-        f"sandbox={'docker' if used_docker else 'subprocess'}; "
+        f"sandbox=docker; "
         f"benchmark circuit breaker={config.code_benchmark_circuit_breaker_seconds:.0f}s)._",
         "",
         f"### Aggregate Summary ({n} Tasks)",
@@ -215,7 +214,7 @@ def _build_single_report(
             f"- **Model IDs**: executor=`{config.executor_model}`, architect=`{config.architect_model}` (hand-written specs/cases + reference solutions)",
             f"- **Temperatures & budgets**: `code_executor_temperature={config.code_executor_temperature}` (`3` runs/prompt), "
             f"`architect_temperature={config.architect_temperature}`, `code_executor_max_tokens={config.code_executor_max_tokens}`, "
-            f"`sandbox={'docker' if used_docker else 'subprocess'}` (`python -I`, `{config.code_sandbox_timeout_seconds}s` timeout), "
+            f"`sandbox=docker` (`python -I`, `{config.code_sandbox_timeout_seconds}s` timeout), "
             f"`code_benchmark_circuit_breaker_seconds={config.code_benchmark_circuit_breaker_seconds:.0f}`.",
             "- **Seeds**: Groq does not expose fixed seeds on these endpoints; `3` runs/prompt record min–max spread.",
             f"- **Cost proxy**: `total_tokens * ${COST_PROXY_PER_1M_TOKENS_USD:.2f} / 1,000,000` USD (rough comparative estimate only).",
@@ -255,13 +254,12 @@ async def _run_task_list(
     pipeline: CodePrompalexPipeline,
     config: AppConfig,
     *,
-    use_docker: bool,
     resume: bool,
     progress: dict[str, dict[str, object]],
 ) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
     for idx, task in enumerate(tasks, start=1):
-        fp = _task_fingerprint(task, config, use_docker)
+        fp = _task_fingerprint(task, config)
         cache_id = f"{label}:{task['id']}"
         cached = progress.get(cache_id)
         if (
@@ -293,7 +291,7 @@ async def _run_task_list(
         )
         res = await pipeline.run(
             task["raw_request"],
-            use_docker=use_docker,
+            use_docker=True,
             on_trace=_on_trace,
             use_analyzer_cache=False,
             save_run_cache=False,
@@ -383,7 +381,6 @@ async def _run_code_benchmark(
     config: AppConfig,
     *,
     dataset: Literal["standard", "hard", "both"] = "both",
-    use_docker: bool = False,
     resume: bool = False,
 ) -> int:
     llm = MultiProviderLLMClient(config)
@@ -398,7 +395,6 @@ async def _run_code_benchmark(
             "Standard",
             pipeline,
             config,
-            use_docker=use_docker,
             resume=resume,
             progress=progress,
         )
@@ -406,7 +402,6 @@ async def _run_code_benchmark(
             title="Prompalex Code Mode Standard Benchmark (eval/code_tasks.json)",
             rows=std_rows,
             config=config,
-            used_docker=use_docker,
             apply_calibration=False,
         )
         std_path = config.results_dir / "benchmark_code.md"
@@ -421,7 +416,6 @@ async def _run_code_benchmark(
             "Hard",
             pipeline,
             config,
-            use_docker=use_docker,
             resume=resume,
             progress=progress,
         )
@@ -429,7 +423,6 @@ async def _run_code_benchmark(
             title="Prompalex Code Mode Hard Benchmark (eval/code_tasks_hard.json)",
             rows=hard_rows,
             config=config,
-            used_docker=use_docker,
             apply_calibration=True,
         )
         hard_path = config.results_dir / "benchmark_code_hard.md"
@@ -453,7 +446,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--docker",
         action="store_true",
-        help="Run candidate Python code inside hardened Docker containers instead of subprocess sandbox.",
+        help="Deprecated and ignored: Code Mode always runs candidate code inside Docker.",
     )
     parser.add_argument(
         "--resume",
@@ -472,7 +465,6 @@ def main(argv: list[str] | None = None) -> int:
             _run_code_benchmark(
                 config,
                 dataset=args.dataset,
-                use_docker=args.docker,
                 resume=args.resume,
             )
         )

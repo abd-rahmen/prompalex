@@ -348,8 +348,11 @@ def scan_python_code(
                     safety_violations.append(f"Forbidden call '{fname}()'")
                 elif fname == "open" and _is_write_open_call(node):
                     safety_violations.append("Forbidden open() in write/append/dynamic mode")
-            elif isinstance(node.func, ast.Attribute) and node.func.attr in FORBIDDEN_CALLS:
-                safety_violations.append(f"Forbidden call '.{node.func.attr}()'")
+            elif isinstance(node.func, ast.Attribute):
+                if node.func.attr in FORBIDDEN_CALLS:
+                    safety_violations.append(f"Forbidden call '.{node.func.attr}()'")
+                elif node.func.attr == "open" and _is_write_open_call(node):
+                    safety_violations.append("Forbidden open() in write/append/dynamic mode")
 
     no_forbidden = len(safety_violations) == 0
     violations.extend(dict.fromkeys(safety_violations))

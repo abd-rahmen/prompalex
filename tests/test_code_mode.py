@@ -55,6 +55,7 @@ from tests.conftest import (
         "import shutil\ndef f(x):\n    return x\n",
         "from pathlib import Path\ndef f(x):\n    return Path('a').write_text('x')\n",
         "def f(x):\n    open('hack.txt', 'w').write('bad')\n    return x\n",
+        "import io\ndef f(x):\n    io.open('hack.txt', 'w').write(x)\n    return x\n",
         "def f(x):\n    return eval('x + 1')\n",
         "def f(x):\n    exec('a = 1')\n    return x\n",
         "def f(x):\n    return __import__('os').listdir('.')\n",
