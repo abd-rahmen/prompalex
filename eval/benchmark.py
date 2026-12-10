@@ -12,6 +12,7 @@ import re
 
 from eval.benchmark_code import _run_code_benchmark
 from src.agents import AnalyzerValidationError
+from src.code_sandbox import SandboxUnavailableError
 from src.config import ROOT_DIR, AppConfig, load_config
 from src.llm import LLMClientError, MultiProviderLLMClient
 from src.media_pipeline import MediaPrompalexPipeline
@@ -612,7 +613,7 @@ def main(argv: list[str] | None = None) -> int:
                 resume=args.resume,
             )
         )
-    except (LLMClientError, AnalyzerValidationError, ValueError) as exc:
+    except (LLMClientError, AnalyzerValidationError, SandboxUnavailableError, ValueError) as exc:
         print(f"Error: {exc}")
         return 1
 

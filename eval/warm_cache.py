@@ -6,6 +6,7 @@ import asyncio
 
 from src.agents import AnalyzerValidationError
 from src.code_pipeline import CodePrompalexPipeline
+from src.code_sandbox import SandboxUnavailableError, docker_available
 from src.config import AppConfig, load_config
 from src.llm import LLMClientError, MultiProviderLLMClient
 from src.media_pipeline import MediaPrompalexPipeline
@@ -53,10 +54,13 @@ async def _run_warm_cache(config: AppConfig) -> int:
             await asyncio.sleep(5.0)
 
     code_presets = load_ui_presets(mode="code")
+    if code_presets and not docker_available():
+        print("[Code] Docker is unavailable; skipping Code preset warming.")
     for idx, preset in enumerate(code_presets, start=1):
         print(f"[Code {idx}/{len(code_presets)}] Warming '{preset['id']}'...")
         c_res = await code_pipeline.run(
             preset["raw_prompt"],
+            use_docker=True,
             use_analyzer_cache=True,
             save_run_cache=True,
             circuit_breaker_seconds=config.code_benchmark_circuit_breaker_seconds,
@@ -85,7 +89,7 @@ def main() -> int:
         return 1
     try:
         return asyncio.run(_run_warm_cache(config))
-    except (LLMClientError, AnalyzerValidationError, ValueError) as exc:
+    except (LLMClientError, AnalyzerValidationError, SandboxUnavailableError, ValueError) as exc:
         print(f"Error: {exc}")
         return 1
 
